@@ -293,3 +293,7 @@ body:has(.sheet) .toast { top: calc(env(safe-area-inset-top, 0px) + 12px); botto
 .shot-cap:focus { outline: none; border-color: var(--ink); }
 .leaf-txt { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .leaf .v.named { font-family: var(--f-body); font-weight: 800; font-size: 14px; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.send-status { font-size: 14px; font-weight: 600; padding: 10px 12px; border-radius: 12px; background: var(--p-low-bg); }
+.send-status.error { background: var(--p-high-bg); }
+.sheet-in:has(.send-status) { overflow-y: auto; }
+.sheet-in:has(.send-status) .preview { flex: 0 0 auto; max-height: 22dvh; }

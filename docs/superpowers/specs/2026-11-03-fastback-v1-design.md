@@ -145,3 +145,9 @@ Style visuel (reprend la maquette), détails d'interaction, messages d'erreur.
 - **Nom du feedback** (`feedback.title`, facultatif) : un champ en haut du feedback, ou « Renommer » par appui long sur la carte. Avec un nom, il sert de titre et tous les points de la note deviennent des tirets dans le message. Sans nom, c'est le premier point qui sert de titre, comme avant. Un feedback qui n'a qu'un nom est gardé.
 - **Renommer une branche** (`branch.name`) depuis son menu dans le canvas, et **une session** (`session.name`) depuis le menu ⋯ de la session. Un champ vide remet le nom automatique (« Feedback v1 », « v1.01 »). Dans le canvas, une session renommée affiche son nom sur deux lignes, avec le numéro en petit. Les noms sont repris dans le message pour Claude.
 
+
+## Version 2.2 (2026-12-25)
+
+- **Envoi de plus de 10 images** : Chrome refuse un partage de plus de 10 fichiers, et l'app copiait alors seulement le texte. Les images sont maintenant découpées en parties (10 images et 40 Mo maximum), une pression sur « Partager » par partie. La fenêtre d'envoi reste ouverte et indique ce qui est parti ou ce qui a échoué.
+- **Télécharger les images dans la galerie** : bouton toujours présent dans la fenêtre d'envoi. Les fichiers portent exactement le nom écrit dans le message.
+- **Noms des captures** : `fb1-img1-2512-1432.jpg` (jour-mois, heure-minute), pour ne pas les confondre avec un ancien envoi. L'extension suit le vrai format (`.png` pour une capture non annotée).

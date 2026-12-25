@@ -38,7 +38,16 @@ export function download(file) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+// Un par un, avec une pause : Chrome peut ignorer des téléchargements lancés tous en même temps.
+export async function downloadAll(files, onProgress) {
+  for (const [i, file] of files.entries()) {
+    onProgress?.(i + 1);
+    download(file);
+    await new Promise((r) => setTimeout(r, 600));
+  }
 }
 
 export async function readFile(file) {
