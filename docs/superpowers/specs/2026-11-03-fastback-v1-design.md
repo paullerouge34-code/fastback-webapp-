@@ -159,3 +159,7 @@ Style visuel (reprend la maquette), détails d'interaction, messages d'erreur.
 - **Note de capture sans limite de caractères.**
 - **Mise en page ordinateur** (à partir de 900 px) : toute la largeur, cartes en grille, feedback en deux colonnes (captures à gauche, notes et réglages à droite), fenêtres au centre. Le glisser-déposer des cartes marche aussi en grille.
 - À venir : refonte de l'organisation des retours (retirer type et priorité, plusieurs photos par retour), à partir d'essais de navigation. Aucune donnée existante ne doit être perdue.
+
+## Version 3.0 (2026-12-27)
+
+Refonte de la navigation (la boîte, sous-branches sans limite, plus de type ni de priorité) : voir [2026-12-27-boite-branches-design.md](2026-12-27-boite-branches-design.md).
