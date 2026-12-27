@@ -117,6 +117,17 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .fb-card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .fb-card.lifted { z-index: 25; pointer-events: none; box-shadow: 0 18px 40px -12px rgba(10, 20, 40, .45); transform: scale(1.03); border-color: var(--ink); opacity: 1; }
 .fb-card.to-delete { border-color: var(--danger); opacity: .75; }
+/* Au-dessus d'une branche, le retour rétrécit pour laisser voir où il va */
+.fb-card.over-branch { transform: translate(18px, 34px) scale(.55); opacity: .9; }
+.box .nd.drop-on, .kid.drop-on, .dock-row.drop-on { background: var(--ink); color: var(--ink-fg); }
+.nd.drop-on small, .nd.drop-on button, .kid.drop-on svg, .kid.drop-on small { color: inherit; }
+.dock { position: fixed; z-index: 23; top: 0; right: 0; width: min(300px, 74vw); transform: translateX(calc(100% - 46px)); display: flex; background: var(--bar); border-left: 2px solid var(--ink); box-shadow: var(--shadow); overflow-y: auto; transition: transform .22s var(--ease-out); padding-top: env(safe-area-inset-top, 0px); }
+.dock.open { transform: none; }
+.dock-tab { position: sticky; top: 0; flex: none; width: 44px; height: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; writing-mode: vertical-rl; color: var(--ink); font-weight: 700; }
+.dock.open .dock-tab { display: none; }
+.dock-list { flex: 1; min-width: 0; height: max-content; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.dock-row { min-height: 48px; display: flex; align-items: center; padding: 8px 12px; margin-left: calc(var(--d) * 14px); border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-weight: 600; overflow-wrap: anywhere; }
+.dock-row.here { opacity: .5; }
 .drag-placeholder { border: 2px dashed var(--line); border-radius: 16px; }
 .drag-trash { position: fixed; z-index: 24; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 10px;
   padding: 22px var(--gutter-r) calc(env(safe-area-inset-bottom, 0px) + 22px) var(--gutter-l);
@@ -295,17 +306,31 @@ span.nd-fold { cursor: auto; }
 .detail .fb-title { font-family: var(--f-display); font-weight: 700; font-size: 20px; line-height: 1.3; background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 6px 10px; margin: 0 -10px; width: calc(100% + 20px); }
 .detail .fb-title:hover { border-color: var(--line); }
 .detail .fb-title:focus, .fb-note:focus, .detail .shot-cap:focus { outline: none; border-color: var(--ink); }
-.fb-note { min-height: 92px; max-width: 900px; }
+.fb-note { min-height: 92px; }
 .detail textarea::placeholder { color: var(--muted); opacity: .8; }
-.shots { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.shots { display: flex; flex-direction: column; gap: 18px; }
 .shots:empty { display: none; }
-.shot { position: relative; margin: 0; width: fit-content; min-width: min(220px, 100%); max-width: 100%; display: flex; flex-direction: column; gap: 6px; }
-.shot-img { border: 1px solid var(--line); padding: 0; border-radius: 14px; overflow: hidden; background: var(--surface-2); cursor: pointer; display: grid; place-items: center; }
+/* Une description et ses images : le texte prend toujours toute la largeur */
+.shot-block { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 18px; }
+.shot-block.on { border-color: var(--ink); }
+.shot-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
+.shot { position: relative; margin: 0; min-width: 110px; max-width: 100%; display: flex; }
+.shot-img { flex: 1; border: 1px solid var(--line); padding: 0; border-radius: 14px; overflow: hidden; background: var(--surface-2); cursor: pointer; display: grid; place-items: center; }
 .shot-img img { display: block; max-width: 100%; max-height: 440px; min-height: 60px; }
 .shot-tools { position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; }
 .shot-tools button { width: 40px; height: 40px; border-radius: 50%; border: 0; display: grid; place-items: center; background: rgba(12, 16, 24, .78); color: #fff; cursor: pointer; }
 .shot-tools svg { width: 18px; height: 18px; }
-.detail .shot-cap { width: 0; min-width: 100%; min-height: 44px; font-size: 15px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; }
+.shot-row:not(:has(.shot ~ .shot)) .split { display: none; }
+.shot-row:has(.shot ~ .shot) .shot { min-width: 150px; }
+.add-shot { width: 104px; min-height: 104px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 2px dashed var(--line); border-radius: 14px; color: var(--muted); font-size: 14px; font-weight: 600; text-align: center; padding: 8px; cursor: pointer; }
+.add-shot .tip { font-size: 12.5px; font-weight: 500; }
+.shot-block:not(.on) .tip { display: none; }
+.shot-block.on .add-shot { border-color: var(--ink); color: var(--ink); }
+.detail .shot-cap { min-height: 48px; }
+.join { align-self: flex-start; border: 0; background: transparent; color: var(--muted); font-size: 13.5px; font-weight: 600; min-height: 36px; padding: 4px 2px; cursor: pointer; }
+.join:hover { color: var(--ink); }
+.shot-block:first-child .join { display: none; }
+@media (max-width: 899px) { .shot-row:has(.shot ~ .shot) img { max-height: 260px; } }
 .drop { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 18px; padding: 20px; border: 2px dashed var(--line); border-radius: 16px; color: var(--muted); text-align: center; }
 .drop b { color: var(--fg); }
 .drop p { margin: 0; max-width: 420px; }
@@ -359,3 +384,8 @@ kbd { font: 600 14px/1 var(--f-body); background: var(--surface-2); border: 1px 
   .annot-row { width: 100%; max-width: 760px; }
 }
 @media (max-width: 380px) { .detail-acts .btn { font-size: 13px; padding-inline: 8px; } }
+
+/* Pendant un déplacement : de la place en bas, pour viser le dernier retour sans toucher la corbeille */
+.list-pane:has(.lifted) .rows, .box:has(.lifted) .tree-pane { padding-bottom: 180px; }
+body:has(.lifted) .toast, .list-pane:has(.lifted) .list-acts { visibility: hidden; }
+@media (min-width: 900px) { .list-pane:has(.lifted) .list-acts { visibility: visible; } }
