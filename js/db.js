@@ -219,6 +219,23 @@ export async function createFeedback(nodeId) {
   });
 }
 
+// Fait passer des images d'un retour à un autre, d'un seul bloc : en cas de coupure, rien n'est perdu.
+// order : l'ordre voulu dans le retour d'arrivée (les images absentes de cette liste vont à la fin).
+export async function moveImages(from, to, ids, order = null) {
+  const t = (await open()).transaction(['feedbacks', 'images'], 'readwrite');
+  const feedbacks = t.objectStore('feedbacks');
+  const images = t.objectStore('images');
+  const change = (store, id, fn) => { const q = store.get(id); q.onsuccess = () => { if (q.result) store.put({ ...q.result, ...fn(q.result) }); }; };
+  const rank = (id) => { const i = order ? order.indexOf(id) : -1; return i < 0 ? Infinity : i; };
+  change(feedbacks, from, (f) => ({ imageIds: f.imageIds.filter((i) => !ids.includes(i)) }));
+  change(feedbacks, to, (f) => {
+    const all = [...f.imageIds.filter((i) => !ids.includes(i)), ...ids];
+    return { imageIds: order ? all.map((id, i) => [id, i]).sort((a, b) => (rank(a[0]) - rank(b[0])) || a[1] - b[1]).map((x) => x[0]) : all };
+  });
+  for (const id of ids) change(images, id, () => ({ feedbackId: to }));
+  return new Promise((resolve, reject) => { t.oncomplete = resolve; t.onerror = () => reject(t.error); t.onabort = () => reject(t.error); });
+}
+
 export async function deleteFeedback(id) {
   for (const img of await by('images', 'feedbackId', id)) await del('images', img.id);
   await del('feedbacks', id);
