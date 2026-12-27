@@ -297,3 +297,41 @@ body:has(.sheet) .toast { top: calc(env(safe-area-inset-top, 0px) + 12px); botto
 .send-status.error { background: var(--p-high-bg); }
 .sheet-in:has(.send-status) { overflow-y: auto; }
 .sheet-in:has(.send-status) .preview { flex: 0 0 auto; max-height: 22dvh; }
+
+/* Note de capture : pas de limite de texte, le champ grandit puis défile */
+.shot-cap { field-sizing: content; min-height: 68px; max-height: 150px; overflow-y: auto; }
+.side { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.pc-only { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .pc-only { display: inline; }
+  .shot-cap { resize: vertical; }
+  .btn:hover, .fb-card:hover, .project-card:hover, .leaf:hover, .add:hover, .seg-btn:hover, .filter:hover, .sort:hover, .screen-chip:hover { border-color: var(--ink); }
+}
+
+/* ================= Ordinateur : toute la largeur ================= */
+@media (min-width: 900px) {
+  :root { --gutter-l: clamp(24px, 3vw, 56px); --gutter-r: clamp(24px, 3vw, 56px); }
+  .page { max-width: none; padding-top: 24px; gap: 18px; }
+  .page > .stack { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  .page > .stack > .group-h { grid-column: 1 / -1; }
+  .page > .btn.wide { width: auto; align-self: flex-start; padding-inline: 24px; }
+  .hint { text-align: left; }
+  .backup .actions-row { grid-template-columns: repeat(2, minmax(0, 220px)); }
+  .thumb { width: 104px; }
+
+  /* Feedback : captures à gauche, notes et réglages à droite */
+  .detail { display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 460px); grid-template-rows: auto 1fr; gap: 20px 32px; align-items: start; }
+  .detail > .field { grid-column: 1; }
+  .side { grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 90px; }
+  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; overflow: visible; margin: 0; padding: 0; }
+  .shot-wrap { width: auto; }
+  .shot { width: 100%; height: 260px; }
+  .shot-img img { object-fit: contain; }
+  .shot-cap { max-height: 50dvh; }
+
+  /* Fenêtres au centre, au lieu d'un tiroir en bas */
+  .sheet { align-items: center; padding: 24px; }
+  .sheet-in { border-radius: 22px; padding: 24px; }
+  .annot-tools { align-items: center; }
+  .annot-row { width: 100%; max-width: 760px; }
+}

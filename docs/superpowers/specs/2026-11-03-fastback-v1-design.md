@@ -151,3 +151,11 @@ Style visuel (reprend la maquette), détails d'interaction, messages d'erreur.
 - **Envoi de plus de 10 images** : Chrome refuse un partage de plus de 10 fichiers, et l'app copiait alors seulement le texte. Les images sont maintenant découpées en parties (10 images et 40 Mo maximum), une pression sur « Partager » par partie. La fenêtre d'envoi reste ouverte et indique ce qui est parti ou ce qui a échoué.
 - **Télécharger les images dans la galerie** : bouton toujours présent dans la fenêtre d'envoi. Les fichiers portent exactement le nom écrit dans le message.
 - **Noms des captures** : `fb1-img1-2512-1432.jpg` (jour-mois, heure-minute), pour ne pas les confondre avec un ancien envoi. L'extension suit le vrai format (`.png` pour une capture non annotée).
+
+## Version 2.3 (2026-12-27)
+
+- **Coller une capture (Ctrl+V)** : dans un feedback, elle s'ajoute aux captures ; dans une session, elle crée un feedback et l'ouvre. Un texte copié dans un champ se colle normalement.
+- **La page garde sa place** : après la suppression, l'ajout ou l'annotation d'une capture, seules les captures sont redessinées. Cocher, filtrer, renommer, ou revenir d'un feedback garde aussi la position dans la liste (`scrolls` dans `js/app.js`).
+- **Note de capture sans limite de caractères.**
+- **Mise en page ordinateur** (à partir de 900 px) : toute la largeur, cartes en grille, feedback en deux colonnes (captures à gauche, notes et réglages à droite), fenêtres au centre. Le glisser-déposer des cartes marche aussi en grille.
+- À venir : refonte de l'organisation des retours (retirer type et priorité, plusieurs photos par retour), à partir d'essais de navigation. Aucune donnée existante ne doit être perdue.

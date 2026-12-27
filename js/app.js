@@ -249,6 +249,26 @@ async function sendSheet(payload) {
   });
 }
 
+// ---------- Coller une capture (Ctrl+V sur ordinateur) ----------
+// Chaque écran qui accepte des captures indique quoi en faire ; remis à zéro par le routeur.
+let onPasteImages = null;
+document.addEventListener('paste', (e) => {
+  if (document.querySelector('.sheet, .annot')) return;
+  const images = [...(e.clipboardData?.files || [])].filter((x) => x.type.startsWith('image/'));
+  if (!images.length) return;
+  // Un texte copié depuis un document peut venir avec son image : dans un champ, on garde le texte.
+  if (e.target.closest?.('input, textarea') && e.clipboardData.getData('text/plain')) return;
+  e.preventDefault();
+  if (onPasteImages) onPasteImages(images);
+  else toast('Ouvre une session ou un feedback pour y coller ta capture');
+});
+
+async function storeImages(feedbackId, files) {
+  const ids = [];
+  for (const file of files) ids.push((await db.put('images', { id: db.uid(), feedbackId, original: file, shapes: [], rendered: null })).id);
+  return ids;
+}
+
 // ---------- Écran : mes projets ----------
 async function projectsScreen() {
   const projects = await db.listProjects();
@@ -577,7 +597,7 @@ async function sessionScreen(id) {
       </div>` : ''}
       ${cards.length ? `<div class="stack" id="fb-list">${cards.join('')}</div>${cards.length > 1 ? `<p class="hint">${view.sort === 'prio' ? 'Trié par priorité. Passe en « mon ordre » pour déplacer les cartes.' : view.sort === 'screen' ? 'Regroupé par écran, puis par priorité. Passe en « mon ordre » pour déplacer les cartes.' : 'Maintiens une carte pour changer son ordre, la déplacer ou la supprimer.'}</p>` : ''}`
         : fbs.length ? `<div class="empty"><p class="empty-title">${view.filter === 'todo' ? 'Rien à faire ici' : 'Aucun feedback corrigé'}</p><p class="muted">Change de filtre pour voir les autres feedbacks.</p></div>`
-        : `<div class="empty"><p class="empty-title">Session vide</p><p class="muted">Ajoute un feedback pour chaque problème ou idée trouvé pendant ton test.</p></div>`}
+        : `<div class="empty"><p class="empty-title">Session vide</p><p class="muted">Ajoute un feedback pour chaque problème ou idée trouvé pendant ton test.<span class="pc-only"> Tu peux aussi coller une capture ici avec Ctrl+V.</span></p></div>`}
       <button class="btn primary wide" data-act="new-fb">${ICON.plus} Nouveau feedback</button>
       ${fbs.length ? `<button class="btn ghost wide" data-act="send">${ICON.send} Envoyer cette session à Claude${todo.length ? ` (${todo.length})` : ''}</button>` : ''}
     </main>`;
@@ -609,6 +629,15 @@ async function sessionScreen(id) {
       },
     });
   }
+  // Coller dans une session crée un feedback avec la capture et l'ouvre.
+  let pasting = false;
+  onPasteImages = async (files) => {
+    if (pasting) return;
+    pasting = true;
+    const f = await db.createFeedback(id);
+    await db.put('feedbacks', { ...f, imageIds: await storeImages(f.id, files) });
+    location.hash = `#/f/${f.id}?new`;
+  };
   app.onclick = async (e) => {
     const t = e.target.closest('[data-act]');
     if (!t) return;
@@ -649,7 +678,16 @@ async function feedbackScreen(id, isNew) {
   if (!feedback || !session) return notFound();
   let f = feedback;
   const label = db.sessionLabel(branch, session);
-  const images = (await Promise.all(f.imageIds.map((i) => db.get('images', i)))).filter(Boolean);
+  const loadImages = async () => (await Promise.all(f.imageIds.map((i) => db.get('images', i)))).filter(Boolean);
+  const shotsHtml = (images) => `${images.map((img, k) => `<div class="shot-wrap"><div class="shot">
+            <button class="shot-img" data-act="annotate" data-id="${img.id}" aria-label="Annoter la capture ${k + 1}"><img src="${blobUrl(img.rendered || img.original)}" alt=""></button>
+            <span class="shot-n">${k + 1}/${images.length}</span>
+            <button class="shot-edit" data-act="annotate" data-id="${img.id}" aria-label="Annoter">${ICON.pen}</button>
+            <button class="shot-del" data-act="del-img" data-id="${img.id}" aria-label="Supprimer la capture">${ICON.x}</button>
+          </div>
+          <textarea class="shot-cap" data-img="${img.id}" rows="3" placeholder="Note sur cette capture" aria-label="Note sur la capture ${k + 1}">${esc(img.caption || '')}</textarea></div>`).join('')}
+          <label class="shot add-shot">${ICON.plus}<span>Ajouter des captures</span><span class="pc-only">ou colle avec Ctrl+V</span><input type="file" id="pick" accept="image/*" multiple hidden></label>`;
+  const images = await loadImages();
 
   app.innerHTML = `${bar('Feedback', { back: `#/s/${session.id}`, menu: true, sub: `${project.name} › ${label}` })}
     <main class="page detail">
@@ -657,19 +695,13 @@ async function feedbackScreen(id, isNew) {
         <label class="label" for="fb-title">Nom du feedback</label>
         <input class="input title-input" id="fb-title" maxlength="80" value="${esc(f.title || '')}" placeholder="${esc(firstLine(f.note) || 'Ex. Bouton caché sur le minuteur')}" autocomplete="off">
       </section>
-      <section class="field">
+      <section class="field field-shots">
         <span class="label">Captures</span>
         <div class="shots">
-          ${images.map((img, k) => `<div class="shot-wrap"><div class="shot">
-            <button class="shot-img" data-act="annotate" data-id="${img.id}" aria-label="Annoter la capture ${k + 1}"><img src="${blobUrl(img.rendered || img.original)}" alt=""></button>
-            <span class="shot-n">${k + 1}/${images.length}</span>
-            <button class="shot-edit" data-act="annotate" data-id="${img.id}" aria-label="Annoter">${ICON.pen}</button>
-            <button class="shot-del" data-act="del-img" data-id="${img.id}" aria-label="Supprimer la capture">${ICON.x}</button>
-          </div>
-          <textarea class="shot-cap" data-img="${img.id}" rows="3" maxlength="300" placeholder="Note sur cette capture" aria-label="Note sur la capture ${k + 1}">${esc(img.caption || '')}</textarea></div>`).join('')}
-          <label class="shot add-shot">${ICON.plus}<span>Ajouter des captures</span><input type="file" id="pick" accept="image/*" multiple hidden></label>
+          ${shotsHtml(images)}
         </div>
       </section>
+      <div class="side">
       <section class="field">
         <span class="label" id="points-label">Notes</span>
         <ul class="points" id="points" aria-labelledby="points-label"></ul>
@@ -705,6 +737,7 @@ async function feedbackScreen(id, isNew) {
         <button class="btn primary" data-act="save">${ICON.check} Enregistrer</button>
         <button class="btn ghost" data-act="send">${ICON.send} Envoyer à Claude</button>
       </div>
+      </div>
     </main>`;
 
   const save = async (patch) => { f = { ...f, ...patch }; await db.put('feedbacks', f); };
@@ -721,10 +754,36 @@ async function feedbackScreen(id, isNew) {
     const img = await db.get('images', ta.dataset.img);
     if (img && (img.caption || '') !== ta.value.trim()) await db.put('images', { ...img, caption: ta.value.trim() });
   };
-  app.querySelectorAll('.shot-cap').forEach((ta) => {
-    ta.addEventListener('input', () => { clearTimeout(capTimers[ta.dataset.img]); capTimers[ta.dataset.img] = setTimeout(() => saveCap(ta), 300); });
-    ta.addEventListener('blur', () => saveCap(ta));
+  const saveCaps = () => Promise.all([...app.querySelectorAll('.shot-cap')].map(saveCap));
+  // Écoute la zone entière : elle marche aussi pour les captures ajoutées ensuite.
+  const shots = app.querySelector('.shots');
+  shots.addEventListener('input', (e) => {
+    const ta = e.target.closest('.shot-cap');
+    if (!ta) return;
+    clearTimeout(capTimers[ta.dataset.img]);
+    capTimers[ta.dataset.img] = setTimeout(() => saveCap(ta), 300);
   });
+  shots.addEventListener('focusout', (e) => { if (e.target.matches('.shot-cap')) saveCap(e.target); });
+  // Redessine seulement les captures : la page reste où elle est.
+  const refreshShots = async () => {
+    await saveCaps();
+    const list = await loadImages();
+    if (!shots.isConnected) return;
+    const x = shots.scrollLeft;
+    shots.innerHTML = shotsHtml(list);
+    shots.scrollLeft = x;
+  };
+  const addImages = async (files) => {
+    const ids = await storeImages(id, files);
+    await save({ imageIds: [...f.imageIds, ...ids] });
+    await refreshShots();
+    return ids;
+  };
+  onPasteImages = async (files) => {
+    await addImages(files);
+    shots.lastElementChild.previousElementSibling?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    toast(files.length > 1 ? `${files.length} captures collées` : 'Capture collée');
+  };
   // Notes en liste : un point par ligne, le premier sert de titre.
   const list = app.querySelector('#points');
   const note = { get value() { return [...list.querySelectorAll('input')].map((i) => i.value.trim()).filter(Boolean).join('\n'); } };
@@ -767,22 +826,14 @@ async function feedbackScreen(id, isNew) {
   const annotate = async (imgId) => {
     const img = await db.get('images', imgId);
     const res = await openAnnotator(img.original, img.shapes || [], img.crop || null);
-    if (res) { await db.put('images', { ...img, shapes: res.shapes, crop: res.crop, rendered: res.rendered }); }
-    route();
+    if (res) { await db.put('images', { ...(await db.get('images', imgId)), shapes: res.shapes, crop: res.crop, rendered: res.rendered }); }
+    await refreshShots();
   };
 
-  app.querySelector('#pick').addEventListener('change', async (e) => {
-    const picked = [...e.target.files];
-    if (!picked.length) return;
-    await save({ note: note.value });
-    const ids = [];
-    for (const file of picked) {
-      const img = await db.put('images', { id: db.uid(), feedbackId: id, original: file, shapes: [], rendered: null });
-      ids.push(img.id);
-    }
-    await save({ imageIds: [...f.imageIds, ...ids] });
-    if (ids.length === 1) return annotate(ids[0]);
-    route();
+  shots.addEventListener('change', async (e) => {
+    if (e.target.id !== 'pick' || !e.target.files.length) return;
+    const ids = await addImages([...e.target.files]);
+    if (ids.length === 1) annotate(ids[0]);
   });
 
   app.onclick = async (e) => {
@@ -829,20 +880,20 @@ async function feedbackScreen(id, isNew) {
       annotate(t.dataset.id);
     } else if (act === 'del-img') {
       if (!await confirmDelete('cette capture')) return;
-      await db.del('images', t.dataset.id);
       await save({ note: note.value, imageIds: f.imageIds.filter((i) => i !== t.dataset.id) });
-      route();
+      await refreshShots();
+      await db.del('images', t.dataset.id);
     } else if (act === 'save') {
       await saveNote();
       await saveTitle();
-      await Promise.all([...app.querySelectorAll('.shot-cap')].map(saveCap));
+      await saveCaps();
       if (f.note.trim() || f.imageIds.length || (f.title || '').trim()) toast('Feedback enregistré');
       location.hash = `#/s/${session.id}`;
     } else if (act === 'send') {
       await save({ note: note.value });
       if (!f.note.trim() && !f.imageIds.length && !(f.title || '').trim()) return toast('Ajoute une note ou une capture avant d\'envoyer');
       await saveTitle();
-      await Promise.all([...app.querySelectorAll('.shot-cap')].map(saveCap));
+      await saveCaps();
       sendSheet({ project, scope: scopeOf(branch, label), items: [{ feedback: f, label: null }] });
     } else if (act === 'menu') {
       const c = await sheet({ title: db.feedbackTitle(f) || 'Feedback', actions: [{ label: 'Supprimer le feedback', value: 'delete', kind: 'danger' }, { label: 'Déplacer vers une autre session', value: 'move' }, { label: 'Fermer', value: null }] });
@@ -865,6 +916,10 @@ function notFound() {
 // ---------- Routeur ----------
 let currentFeedback = null;
 let lastPath = null;
+// Position dans chaque écran, pour la retrouver en revenant ou après une mise à jour.
+const scrolls = new Map();
+let shownPath = null;
+history.scrollRestoration = 'manual';
 
 // Animation d'arrivée, seulement quand on change d'écran (pas quand l'écran se met à jour).
 function animateScreen(path) {
@@ -873,7 +928,7 @@ function animateScreen(path) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   app.querySelector('.bar')?.classList.add('enter-bar');
   app.querySelector('.fab')?.classList.add('enter-fab');
-  const items = app.querySelectorAll('.project-card, .fb-card, .detail > .field, .detail > .actions-row, .toolbar, .backup, .empty, .page > .btn, .root, .branch-head, .leaf, .branch > .add');
+  const items = app.querySelectorAll('.project-card, .fb-card, .detail .field, .detail .actions-row, .toolbar, .backup, .empty, .page > .btn, .root, .branch-head, .leaf, .branch > .add');
   items.forEach((el, i) => { el.style.setProperty('--i', Math.min(i, 10)); el.classList.add('enter'); });
   setTimeout(() => items.forEach((el) => el.classList.remove('enter')), 2200);
 }
@@ -888,18 +943,22 @@ async function cleanupEmpty(nextFeedback) {
 async function route() {
   const [path, query] = location.hash.replace(/^#/, '').split('?');
   const [, kind, id] = path.split('/');
+  if (shownPath !== null) scrolls.set(shownPath, window.scrollY);
   await cleanupEmpty(kind === 'f' ? id : null);
   currentFeedback = kind === 'f' ? id : null;
   dismissAll();
   releaseUrls();
   app.onclick = null;
+  onPasteImages = null;
   app.className = '';
-  window.scrollTo(0, 0);
   try {
     if (kind === 'p') await projectScreen(id);
     else if (kind === 's') await sessionScreen(id);
     else if (kind === 'f') await feedbackScreen(id, query === 'new');
     else await projectsScreen();
+    // Un feedback s'ouvre en haut ; les listes et l'écran déjà affiché gardent leur place.
+    window.scrollTo(0, kind !== 'f' || path === shownPath ? scrolls.get(path) || 0 : 0);
+    shownPath = path;
     animateScreen(path);
   } catch (err) {
     console.error(err);
