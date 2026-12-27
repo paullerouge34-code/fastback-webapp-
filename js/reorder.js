@@ -16,6 +16,9 @@ export function enableReorder(list, { onReorder, onDelete, onHold }) {
     if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; }
   }, true);
 
+  // Sur ordinateur, le navigateur ferait glisser le lien ou l'image à la place de la carte.
+  list.addEventListener('dragstart', (e) => e.preventDefault());
+
   const onTouchMove = (e) => { if (drag) e.preventDefault(); };
 
   list.addEventListener('pointerdown', (e) => {
@@ -29,7 +32,7 @@ export function enableReorder(list, { onReorder, onDelete, onHold }) {
   });
 
   function begin() {
-    const { card, y } = press;
+    const { card, x, y } = press;
     press.timer = null;
     navigator.vibrate?.(12);
     suppressClick = true;
@@ -44,7 +47,7 @@ export function enableReorder(list, { onReorder, onDelete, onHold }) {
     trash.className = 'drag-trash';
     trash.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span>Lâche ici pour supprimer</span>';
     document.body.appendChild(trash);
-    drag = { card, ph, offsetY: y - r.top, lastY: y, moved: false, trash, startIds: items().map((c) => c.dataset.id) };
+    drag = { card, ph, offsetX: x - r.left, offsetY: y - r.top, lastX: x, lastY: y, grid: getComputedStyle(list).gridTemplateColumns.split(' ').length > 1, moved: false, trash, startIds: items().map((c) => c.dataset.id) };
     drag.raf = requestAnimationFrame(autoScroll);
   }
 
@@ -52,13 +55,22 @@ export function enableReorder(list, { onReorder, onDelete, onHold }) {
     return y > drag.trash.getBoundingClientRect().top;
   }
 
-  function place(y) {
+  function place(x, y) {
+    if (drag.grid) drag.card.style.left = `${x - drag.offsetX}px`;
     drag.card.style.top = `${y - drag.offsetY}px`;
     const isOver = overTrash(y);
     drag.trash.classList.toggle('over', isOver);
     drag.card.classList.toggle('to-delete', isOver);
     if (isOver) return;
     const others = items().filter((c) => c !== drag.card);
+    if (drag.grid) {
+      // Plusieurs colonnes : la carte prend la place de celle qui est sous le doigt ou la souris.
+      const target = others.find((c) => { const b = c.getBoundingClientRect(); return x > b.left && x < b.right && y > b.top && y < b.bottom; });
+      if (!target) return;
+      const after = drag.ph.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING;
+      if (after) target.after(drag.ph); else target.before(drag.ph);
+      return;
+    }
     const next = others.find((c) => { const b = c.getBoundingClientRect(); return y < b.top + b.height / 2; });
     if (next) { if (drag.ph.nextElementSibling !== next) next.before(drag.ph); }
     else if (others.length) others[others.length - 1].after(drag.ph);
@@ -70,16 +82,17 @@ export function enableReorder(list, { onReorder, onDelete, onHold }) {
     const bottomLimit = drag.trash.getBoundingClientRect().top - 40;
     if (y < 90) window.scrollBy(0, -8);
     else if (y > bottomLimit && y < bottomLimit + 40) window.scrollBy(0, 8);
-    place(y);
+    place(drag.lastX, y);
     drag.raf = requestAnimationFrame(autoScroll);
   }
 
   function onMove(e) {
     if (drag) {
       e.preventDefault();
-      if (Math.abs(e.clientY - drag.lastY) > 2) drag.moved = true;
+      if (Math.abs(e.clientY - drag.lastY) > 2 || (drag.grid && Math.abs(e.clientX - drag.lastX) > 2)) drag.moved = true;
+      drag.lastX = e.clientX;
       drag.lastY = e.clientY;
-      place(e.clientY);
+      place(e.clientX, e.clientY);
       return;
     }
     if (press?.timer && Math.hypot(e.clientX - press.x, e.clientY - press.y) > MOVE_CANCEL) cleanup();
