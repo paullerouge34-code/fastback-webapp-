@@ -54,6 +54,24 @@ export async function put(store, value) {
   return value;
 }
 
+// Change quelques champs en relisant la fiche dans la même transaction : deux écrans
+// ouverts en même temps ne s'écrasent pas, et une fiche supprimée n'est pas recréée.
+// Renvoie la fiche à jour, ou null si elle n'existe plus.
+export async function patch(store, id, change) {
+  const s = await tx(store, 'readwrite');
+  return new Promise((resolve, reject) => {
+    const read = s.get(id);
+    read.onerror = () => reject(read.error);
+    read.onsuccess = () => {
+      if (!read.result) return resolve(null);
+      const value = { ...read.result, ...(typeof change === 'function' ? change(read.result) : change) };
+      const write = s.put(value);
+      write.onsuccess = () => resolve(value);
+      write.onerror = () => reject(write.error);
+    };
+  });
+}
+
 export async function del(store, id) {
   return wrap((await tx(store, 'readwrite')).delete(id));
 }
@@ -67,6 +85,12 @@ export async function by(store, index, value) {
 }
 
 // --- Requêtes métier ---
+//
+// L'arbre d'un projet : des branches (« Feedback v1 », dans `branches`), puis des sous-branches
+// à l'infini (dans `sessions`). Une sous-branche garde `branchId`, sa branche du haut, et `parentId`,
+// la sous-branche qui la contient. Sans `parentId`, elle est juste sous la branche : c'est le cas de
+// toutes les sessions créées avant la version 3.0, qui n'ont donc pas eu besoin d'être converties.
+// `feedback.sessionId` est l'identifiant de la branche ou sous-branche qui le contient.
 
 export async function listProjects() {
   return (await all('projects')).sort((a, b) => b.createdAt - a.createdAt);
@@ -74,7 +98,7 @@ export async function listProjects() {
 
 export async function createProject(name) {
   const project = await put('projects', { id: uid(), name, createdAt: Date.now() });
-  await put('branches', { id: uid(), projectId: project.id, version: 1, createdAt: Date.now() });
+  await createBranch(project.id);
   return project;
 }
 
@@ -82,39 +106,116 @@ export async function listBranches(projectId) {
   return (await by('branches', 'projectId', projectId)).sort((a, b) => a.version - b.version);
 }
 
-export async function createBranch(projectId) {
-  const branches = await listBranches(projectId);
-  const version = branches.length ? Math.max(...branches.map((b) => b.version)) + 1 : 1;
-  return put('branches', { id: uid(), projectId, version, createdAt: Date.now() });
-}
+const nextOf = (list, key) => Math.max(0, ...list.map((x) => x[key] || 0)) + 1;
 
-export async function listSessions(branchId) {
-  return (await by('sessions', 'branchId', branchId)).sort((a, b) => a.number - b.number);
-}
-
-export async function createSession(branchId) {
-  const sessions = await listSessions(branchId);
-  const number = sessions.length ? Math.max(...sessions.map((s) => s.number)) + 1 : 1;
-  return put('sessions', { id: uid(), branchId, number, createdAt: Date.now() });
+export async function createBranch(projectId, name = null) {
+  const version = nextOf(await listBranches(projectId), 'version');
+  return put('branches', { id: uid(), projectId, version, ...(name ? { name } : {}), createdAt: Date.now() });
 }
 
 // Ordre choisi par l'utilisateur (appui long + glisser), sinon ordre de création.
 export const feedbackOrder = (f) => f.order ?? f.createdAt;
 
-export async function listFeedbacks(sessionId) {
-  return (await by('feedbacks', 'sessionId', sessionId)).sort((a, b) => feedbackOrder(a) - feedbackOrder(b));
+// Nom affiché : le nom choisi par Paul, sinon le numéro automatique.
+const labelOf = (rec, auto) => (rec.name || '').trim() || auto;
+
+// Arbre complet d'un projet. Renvoie { roots, nodes } ; `nodes` (Map) est dans l'ordre d'affichage.
+// Un nœud : { id, kind, rec, parent, children, depth, number, auto, label, feedbacks, todo, total }.
+export async function projectTree(projectId) {
+  const [branches, sessions, feedbacks] = await Promise.all([listBranches(projectId), all('sessions'), all('feedbacks')]);
+  const owned = new Set(branches.map((b) => b.id));
+  const mine = sessions.filter((s) => owned.has(s.branchId)).sort((a, b) => a.number - b.number || a.createdAt - b.createdAt);
+  const ids = new Set(mine.map((s) => s.id));
+  const kids = new Map();
+  for (const s of mine) {
+    const key = s.parentId && ids.has(s.parentId) ? s.parentId : s.branchId;
+    kids.set(key, [...(kids.get(key) || []), s]);
+  }
+  const nodes = new Map();
+  const add = (kind, rec, parent) => {
+    const number = kind === 'branch' ? `v${rec.version}` : `${parent.number}.${kind === 'session' && !parent.parent ? String(rec.number).padStart(2, '0') : rec.number}`;
+    const auto = kind === 'branch' ? `Feedback ${number}` : number;
+    const node = { id: rec.id, kind, rec, parent, children: [], depth: parent ? parent.depth + 1 : 0, number, auto, label: labelOf(rec, auto), feedbacks: [], todo: 0, total: 0 };
+    nodes.set(node.id, node);
+    parent?.children.push(node);
+    for (const s of kids.get(rec.id) || []) if (!nodes.has(s.id)) add('session', s, node);
+    return node;
+  };
+  const roots = branches.map((b) => add('branch', b, null));
+  // Sécurité : une sous-branche mal reliée se range sous sa branche au lieu de disparaître.
+  for (const s of mine) if (!nodes.has(s.id)) add('session', s, nodes.get(s.branchId));
+  for (const f of feedbacks) nodes.get(f.sessionId)?.feedbacks.push(f);
+  for (const n of [...nodes.values()].reverse()) {
+    n.feedbacks.sort((a, b) => feedbackOrder(a) - feedbackOrder(b));
+    n.total += n.feedbacks.length;
+    n.todo += n.feedbacks.filter((f) => f.status !== 'done').length;
+    if (n.parent) { n.parent.total += n.total; n.parent.todo += n.todo; }
+  }
+  return { roots, nodes };
 }
 
-export async function reorderFeedbacks(ids) {
-  for (const [i, id] of ids.entries()) {
-    const f = await get('feedbacks', id);
-    if (f) await put('feedbacks', { ...f, order: i });
+// Le nœud et tout ce qu'il contient, dans l'ordre d'affichage.
+export const subtree = (node) => [node, ...node.children.flatMap(subtree)];
+
+// De la branche du haut jusqu'au nœud.
+export const pathOf = (node) => (node ? [...pathOf(node.parent), node] : []);
+
+// Nombre de branches et de feedbacks de chaque projet, pour l'accueil et la liste des projets.
+export async function overview() {
+  const [projects, branches, sessions, feedbacks] = await Promise.all([listProjects(), all('branches'), all('sessions'), all('feedbacks')]);
+  const owner = new Map(branches.map((b) => [b.id, b.projectId]));
+  for (const s of sessions) owner.set(s.id, owner.get(s.branchId));
+  const count = new Map(projects.map((p) => [p.id, { project: p, branches: 0, total: 0, todo: 0 }]));
+  for (const projectId of owner.values()) { const c = count.get(projectId); if (c) c.branches += 1; }
+  for (const f of feedbacks) {
+    const c = count.get(owner.get(f.sessionId));
+    if (c) { c.total += 1; if (f.status !== 'done') c.todo += 1; }
+  }
+  return [...count.values()];
+}
+
+export async function projectOfNode(nodeId) {
+  const session = await get('sessions', nodeId);
+  const branch = await get('branches', session ? session.branchId : nodeId);
+  return branch ? get('projects', branch.projectId) : null;
+}
+
+const childNumber = (parent) => nextOf(parent.children.map((c) => c.rec), 'number');
+export const nextNumber = (parent) => `${parent.number}.${parent.parent ? childNumber(parent) : String(childNumber(parent)).padStart(2, '0')}`;
+const place = (parent) => (parent.kind === 'branch' ? { branchId: parent.id, parentId: null } : { branchId: parent.rec.branchId, parentId: parent.id });
+
+export async function createSubBranch(parent, name = null) {
+  return put('sessions', { id: uid(), ...place(parent), number: childNumber(parent), ...(name ? { name } : {}), createdAt: Date.now() });
+}
+
+export const renameNode = (node, name) => patch(node.kind === 'branch' ? 'branches' : 'sessions', node.id, { name: name || null });
+
+// Range une sous-branche, avec tout ce qu'elle contient, dans une autre branche du projet.
+export async function moveNode(node, target) {
+  const spot = place(target);
+  await patch('sessions', node.id, { ...spot, number: childNumber(target) });
+  for (const n of subtree(node).slice(1)) await patch('sessions', n.id, { branchId: spot.branchId });
+}
+
+export async function deleteNode(node) {
+  for (const n of subtree(node).reverse()) {
+    for (const f of n.feedbacks) await deleteFeedback(f.id);
+    await del(n.kind === 'branch' ? 'branches' : 'sessions', n.id);
   }
 }
 
-export async function createFeedback(sessionId) {
+export async function deleteProject(id) {
+  for (const root of (await projectTree(id)).roots) await deleteNode(root);
+  await del('projects', id);
+}
+
+export async function reorderFeedbacks(ids) {
+  for (const [i, id] of ids.entries()) await patch('feedbacks', id, { order: i });
+}
+
+export async function createFeedback(nodeId) {
   return put('feedbacks', {
-    id: uid(), sessionId, note: '', priority: null, status: 'todo', imageIds: [], createdAt: Date.now(), order: Date.now(),
+    id: uid(), sessionId: nodeId, note: '', status: 'todo', imageIds: [], createdAt: Date.now(), order: Date.now(),
   });
 }
 
@@ -123,45 +224,7 @@ export async function deleteFeedback(id) {
   await del('feedbacks', id);
 }
 
-export async function deleteSession(id) {
-  for (const fb of await listFeedbacks(id)) await deleteFeedback(fb.id);
-  await del('sessions', id);
-}
-
-export async function deleteBranch(id) {
-  for (const s of await listSessions(id)) await deleteSession(s.id);
-  await del('branches', id);
-}
-
-export async function deleteProject(id) {
-  for (const b of await listBranches(id)) await deleteBranch(b.id);
-  await del('projects', id);
-}
-
-// Remonte la chaîne feedback → session → branche → projet.
-export async function context({ feedbackId, sessionId, branchId, projectId }) {
-  const ctx = {};
-  if (feedbackId) { ctx.feedback = await get('feedbacks', feedbackId); sessionId = ctx.feedback?.sessionId; }
-  if (sessionId) { ctx.session = await get('sessions', sessionId); branchId = ctx.session?.branchId; }
-  if (branchId) { ctx.branch = await get('branches', branchId); projectId = ctx.branch?.projectId; }
-  if (projectId) ctx.project = await get('projects', projectId);
-  return ctx;
-}
-
-// Nom affiché : le nom choisi par Paul, sinon le numéro automatique.
-export function sessionNumber(branch, session) {
-  return `v${branch.version}.${String(session.number).padStart(2, '0')}`;
-}
-
-export function branchLabel(branch) {
-  return (branch.name || '').trim() || `Feedback v${branch.version}`;
-}
-
-// Titre d'un feedback : son nom s'il en a un, sinon le premier point de la note.
+// Titre d'un feedback : son nom s'il en a un, sinon la première ligne de la note.
 export function feedbackTitle(f) {
   return (f.title || '').trim() || (f.note || '').trim().split('\n')[0];
-}
-
-export function sessionLabel(branch, session) {
-  return (session.name || '').trim() || sessionNumber(branch, session);
 }

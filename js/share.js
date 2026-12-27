@@ -2,48 +2,39 @@
 import * as db from './db.js';
 import { COLOR_PRIO } from './annotate.js';
 
-const PRIO_LABEL = { high: 'haute', mid: 'moyenne', low: 'basse' };
-const TYPE_LABEL = { bug: 'bug', idea: 'idée', design: 'design' };
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
-const PRIO_ORDER = { high: 0, mid: 1, low: 2 };
 
-export const sortByPriority = (list) =>
-  list.slice().sort((a, b) => (PRIO_ORDER[a.priority] ?? 3) - (PRIO_ORDER[b.priority] ?? 3) || db.feedbackOrder(a) - db.feedbackOrder(b));
-
-// items : [{ feedback, label }] (label = "v1.02" ou null)
+// items : [{ feedback, label }] (label = "Feedback v1 › v1.02" ou null), dans l'ordre de la liste
 // target : 'chat' (nouvelle discussion Claude) ou 'code' (session Claude Code sur le dépôt de l'app)
 // stamp : ajouté au nom des captures, pour ne pas les confondre avec celles d'un ancien envoi dans la galerie.
 // known : Claude connaît déjà le projet et la méthode → texte court, sans la présentation.
 export async function buildMessage({ project, scope, items, target = 'chat', known = false, stamp = '' }) {
-  const sorted = sortByPriority(items.map((i) => i.feedback)).map((f) => items.find((i) => i.feedback === f));
   const files = [];
   let colorCode = false;
-  const n = sorted.length;
-  const hasPrio = sorted.some((i) => i.feedback.priority);
-  const order = hasPrio && n > 1 ? ', dans l\'ordre des priorités : haute, puis moyenne, puis basse' : '';
+  const n = items.length;
   const what = n > 1 ? `ces ${n} feedbacks` : 'ce feedback';
   const lines = [];
   const where = `${project.name}${scope ? `, ${scope}` : ''}`;
   if (known) {
     lines.push(target === 'code'
-      ? `Nouveaux feedbacks à corriger (${where}). Même méthode que d'habitude${order}.`
-      : `Autres retours sur ${project.name}${scope ? ` (${scope})` : ''}${order ? '. Traite-les dans l\'ordre des priorités : haute, puis moyenne, puis basse.' : ' :'}`);
+      ? `Nouveaux feedbacks à corriger (${where}). Même méthode que d'habitude.`
+      : `Autres retours sur ${project.name}${scope ? ` (${scope})` : ''} :`);
   } else if (target === 'code') {
     lines.push(`Projet : ${project.name}${scope ? ` (${scope})` : ''}`);
     if (project.repo) lines.push(`Dépôt GitHub : ${project.repo}`);
-    lines.push(`Tu travailles dans le code de cette app. Corrige ${what}${order}.`);
+    lines.push(`Tu travailles dans le code de cette app. Corrige ${what}.`);
     lines.push('Pour chaque feedback :');
     lines.push('- trouve le code concerné et corrige-le ;');
     lines.push('- vérifie que le reste de l\'app marche toujours ;');
     lines.push('- si le point n\'est pas clair, pose-moi la question avant de modifier.');
   } else {
     lines.push(`Je teste mon app « ${project.name} »${scope ? ` (${scope})` : ''} et j'ai noté ${n > 1 ? `${n} retours` : 'un retour'}.`);
-    lines.push(`Aide-moi à corriger ${what}${order}. Pour chacun, explique la cause probable et la correction à faire.`);
+    lines.push(`Aide-moi à corriger ${what}. Pour chacun, explique la cause probable et la correction à faire.`);
   }
   const headerEnd = lines.length;
-  for (const [i, { feedback: f, label }] of sorted.entries()) {
+  for (const [i, { feedback: f, label }] of items.entries()) {
     const num = i + 1;
-    const tags = [f.screen ? `écran ${f.screen}` : null, TYPE_LABEL[f.type] || null, f.priority ? `priorité ${PRIO_LABEL[f.priority]}` : null, label ? `session ${label}` : null].filter(Boolean);
+    const tags = [f.screen ? `écran ${f.screen}` : null, label ? `branche ${label}` : null].filter(Boolean);
     // Avec un nom, toute la note devient des points ; sinon le premier point sert de titre.
     const noteLines = (f.note || '').trim().split('\n').filter((l) => l.trim());
     const title = (f.title || '').trim();

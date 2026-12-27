@@ -1,10 +1,11 @@
 // Appui long sur une carte : on la soulève, on la glisse pour changer l'ordre,
 // ou on la lâche sur la corbeille pour la supprimer.
+// scroller : la zone qui défile quand on approche du bord.
 // Un appui long sans bouger appelle onHold (menu rapide).
 const LONG_PRESS = 420;
 const MOVE_CANCEL = 10;
 
-export function enableReorder(list, { onReorder, onDelete, onHold }) {
+export function enableReorder(list, { onReorder, onDelete, onHold, scroller }) {
   let press = null; // { x, y, card, timer }
   let drag = null;  // { card, ph, offsetY, lastY, moved, trash, raf, startIds }
   let suppressClick = false;
@@ -80,8 +81,8 @@ export function enableReorder(list, { onReorder, onDelete, onHold }) {
     if (!drag) return;
     const y = drag.lastY;
     const bottomLimit = drag.trash.getBoundingClientRect().top - 40;
-    if (y < 90) window.scrollBy(0, -8);
-    else if (y > bottomLimit && y < bottomLimit + 40) window.scrollBy(0, 8);
+    if (y < scroller.getBoundingClientRect().top + 40) scroller.scrollBy(0, -8);
+    else if (y > bottomLimit && y < bottomLimit + 40) scroller.scrollBy(0, 8);
     place(drag.lastX, y);
     drag.raf = requestAnimationFrame(autoScroll);
   }

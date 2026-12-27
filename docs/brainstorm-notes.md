@@ -30,6 +30,8 @@ Une web app qui m'aide à noter vite des feedbacks (bugs, idées, détails desig
    - Maquette : https://claude.ai/artifact/1tMTTTyBtJ9ft6JPX6CmM8 (source dans le scratchpad de la session, non versionnée)
    - Propositions de Claude (à confirmer) : numéro de session automatique (v1.01, v1.02…) + date comme titre ; branche v2 créée à la main ; envoi possible pour une session entière.
 
+> **Depuis la 3.0 (2026-12-27)** : les points 7 (priorité) et 9 (canvas, sessions) sont remplacés par la boîte et ses sous-branches, voir `docs/superpowers/specs/2026-12-27-boite-branches-design.md`.
+
 ## État (2026-11-04)
 
 - En ligne sur GitHub Pages (`main`), installée sur le téléphone de Paul. Version 1.7.
