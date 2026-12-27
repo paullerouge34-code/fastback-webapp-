@@ -42,3 +42,15 @@ Paul a beaucoup de retours. Il veut plusieurs photos par retour sans créer une 
   - « Réunir avec les images du dessus » et « Séparer » pour changer après coup.
   - Dans le message pour Claude : une ligne par description, avec toutes ses images.
 - **Description sur toute la largeur**, quelle que soit la taille des images.
+
+## Version 3.2 (2026-12-27)
+
+- **Déplacer une carte « image + texte »** du retour ouvert : par sa poignée « Déplacer » ou par l'image. Pendant le geste, les cartes deviennent petites. On peut la lâcher :
+  - sur « nouveau retour » : un retour est créé juste après, dans la même branche ;
+  - sur un retour de la liste : la carte s'y ajoute ;
+  - sur une branche : un retour y est créé ;
+  - entre deux cartes : elle change d'ordre.
+- On reste sur le retour d'origine, pour en sortir plusieurs à la suite. « Annuler » remet la carte à sa place exacte. Un clic sur la poignée donne les mêmes choix dans un menu. Sur téléphone, un panneau s'ouvre depuis le bord droit.
+- `db.moveImages` déplace les images dans une seule transaction.
+- Dans la liste, un retour sans titre ni note affiche la description de sa première image.
+- Corrigé : sur ordinateur, les autres projets s'affichaient côte à côte.

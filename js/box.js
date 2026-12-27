@@ -53,13 +53,14 @@ export async function openBox(app, { projectId, nodeId, feedbackId, view, isNew 
     closeBox();
     app.innerHTML = `<div class="box">
       <nav class="tree-pane" aria-label="Projets et branches"></nav>
-      <section class="list-pane" aria-label="Retours"><div class="list-head"></div><div class="rows"></div></section>
+      <section class="list-pane" aria-label="Retours"><div class="list-head"></div><div class="new-zone" data-drop="new">${ICON.plus} Lâche ici : nouveau retour</div><div class="rows"></div></section>
       <main class="detail-pane"></main></div>`;
     root = app.firstElementChild;
     root.addEventListener('click', onClick);
     root.addEventListener('input', onInput);
     root.addEventListener('change', onChange);
     makeSortable();
+    makeCardsMovable();
   }
   project = next;
   await load();
@@ -108,6 +109,10 @@ async function load() {
   const mine = ++turn;
   const id = project.id;
   const [t, o, p] = await Promise.all([db.projectTree(id), db.overview(), db.get('projects', id)]);
+  // Un retour sans titre ni note est présenté par la description de sa première image.
+  for (const n of t.nodes.values()) for (const f of n.feedbacks) {
+    if (!db.feedbackTitle(f) && f.imageIds.length) f.hint = firstLine((await db.get('images', f.imageIds[0]))?.caption);
+  }
   if (mine !== turn || project?.id !== id) return;
   tree = t; projects = o; project = p || project;
   if (scope && !tree.nodes.has(scope)) scope = null;
@@ -275,7 +280,7 @@ function renderRows(animate = false) {
   const base = node() ? node().depth + 1 : 0;
   const row = (f) => `<div class="fb-card${f.status === 'done' ? ' done' : ''}" data-id="${f.id}">
       <a class="fb-link" href="#/f/${f.id}"><span class="thumb">${f.imageIds.length ? `<img alt="" data-img="${f.imageIds[0]}" draggable="false">${f.imageIds.length > 1 ? `<b>${f.imageIds.length}</b>` : ''}` : 'Texte'}</span>
-      <span class="fb-c"><span class="fb-t">${esc(db.feedbackTitle(f)) || '<i class="muted">Sans titre</i>'}</span><small>${[f.screen ? esc(f.screen) : '', fmtDate(f.createdAt)].filter(Boolean).join(' · ')}</small></span></a>
+      <span class="fb-c"><span class="fb-t">${esc(db.feedbackTitle(f) || f.hint) || '<i class="muted">Sans titre</i>'}</span><small>${[f.screen ? esc(f.screen) : '', fmtDate(f.createdAt)].filter(Boolean).join(' · ')}</small></span></a>
       <button class="fb-check" data-act="toggle" aria-label="${f.status === 'done' ? 'Remettre à faire' : 'Marquer corrigé'}" aria-pressed="${f.status === 'done'}">${ICON.check}</button>
     </div>`;
   const html = groups.map(({ n, list }) => `${n.id !== scope ? `<h2 class="group-h"><a href="#/b/${n.id}">${esc(db.pathOf(n).slice(base).map((x) => x.label).join(' › '))}</a> <b>${list.length}</b></h2>` : ''}
@@ -321,28 +326,136 @@ function dropThumb(id) {
   root?.querySelectorAll(`.rows img[data-img="${id}"]`).forEach(loadThumb);
 }
 
+function unfold(el) {
+  const folded = read(FOLD_KEY, []);
+  if (!folded.includes(el.dataset.drop) || !$('.tree-pane').offsetParent) return;
+  write(FOLD_KEY, folded.filter((x) => x !== el.dataset.drop));
+  renderTree();
+}
+
+const dockRow = (n, here) => `<div class="dock-row${here ? ' here' : ''}" data-drop="${n.id}" style="--d:${Math.min(n.depth, 8)}">${esc(n.label)}</div>`;
+function buildDock(label, html) {
+  const el = document.createElement('div');
+  el.className = 'dock';
+  el.innerHTML = `<span class="dock-tab">${label}</span><div class="dock-list">${html}</div>`;
+  return el;
+}
+
+// Les cartes « image + texte » du retour ouvert : on les remet dans l'ordre, ou on les sort vers
+// un nouveau retour, un autre retour ou une autre branche.
+function makeCardsMovable() {
+  const pane = $('.detail-pane');
+  enableReorder(pane, {
+    itemSel: '.shot-block',
+    stackSel: '.shots',
+    targetSel: '[data-drop], .fb-card, [data-fb]',
+    grip: '.grip',
+    canStart: (e) => !e.target.closest('textarea, input, label, .shot-tools, .join'),
+    scrollers: () => [pane, $('.rows'), $('.tree-pane')],
+    // Pendant le geste, toutes les cartes deviennent petites : on voit où on va.
+    onLift: (card, ph, y) => {
+      root.classList.add('moving-card');
+      const width = Math.min(340, card.parentElement.offsetWidth);
+      card.style.width = `${width}px`;
+      ph.style.height = `${card.offsetHeight}px`;
+      pane.scrollTop += ph.getBoundingClientRect().top - y + 24;
+      return { width, offsetX: 28, offsetY: 24 };
+    },
+    onEnd: (card) => { root?.classList.remove('moving-card'); requestAnimationFrame(() => card.scrollIntoView({ block: 'nearest' })); },
+    onHover: (el) => { if (el.dataset.drop) unfold(el); },
+    onPlace: (key, _, keys) => detail?.orderBlocks(keys),
+    onMove: (key, el) => {
+      const { drop, fb, id } = el.dataset;
+      if (drop) moveCard(key, { nodeId: drop === 'new' ? nodeOf(detail.id)?.id : drop });
+      else if ((fb || id) !== detail.id) moveCard(key, { feedbackId: fb || id });
+    },
+    onHold: cardMenu,
+    makeDock: () => {
+      if ($('.tree-pane').offsetParent) return null;
+      const from = nodeOf(detail.id);
+      const others = from.feedbacks.filter((f) => f.id !== detail.id);
+      return buildDock(`${ICON.plus} Nouveau retour`, `<div class="dock-row new" data-drop="new">${ICON.plus} Nouveau retour</div>
+        ${others.length ? `<p class="dock-h">Ajouter à un retour</p>${others.map((f) => `<div class="dock-row" data-fb="${f.id}" style="--d:0">${esc(db.feedbackTitle(f) || f.hint || 'Sans titre')}</div>`).join('')}` : ''}
+        ${tree.nodes.size > 1 ? `<p class="dock-h">Nouveau retour dans…</p>${[...tree.nodes.values()].filter((n) => n !== from).map((n) => dockRow(n)).join('')}` : ''}`);
+    },
+  });
+}
+
+async function cardMenu(key) {
+  const from = nodeOf(detail.id);
+  const others = inScope().flatMap((n) => n.feedbacks).filter((f) => f.id !== detail.id);
+  const choice = await sheet({
+    title: 'Déplacer cette carte',
+    body: '<p class="muted">Tu peux aussi la maintenir et la glisser.</p>',
+    actions: [
+      { label: 'Fermer', value: null },
+      ...(others.length ? [{ label: 'Ajouter à un autre retour', value: 'other' }] : []),
+      { label: 'Nouveau retour dans une autre branche', value: 'branch' },
+      { label: 'Mettre dans un nouveau retour', value: 'new', kind: 'primary' },
+    ],
+  });
+  if (choice === 'new') await moveCard(key, { nodeId: from.id });
+  else if (choice === 'branch') {
+    const to = await pick('Nouveau retour dans…', [...tree.nodes.values()].map((n) => ({ label: n.label, value: n.id, depth: n.depth })));
+    if (to) await moveCard(key, { nodeId: to });
+  } else if (choice === 'other') {
+    const to = await pick('Ajouter à…', others.map((f) => ({ label: db.feedbackTitle(f) || f.hint || 'Sans titre', value: f.id })));
+    if (to) await moveCard(key, { feedbackId: to });
+  }
+}
+
+// Sort une carte du retour ouvert. to : { nodeId } crée un retour dans cette branche, { feedbackId } l'ajoute à un retour.
+// On reste sur le retour ouvert, pour pouvoir sortir plusieurs cartes à la suite.
+async function moveCard(key, { nodeId, feedbackId }) {
+  const me = detail;
+  const fromId = me.id;
+  const block = (await me.blocks()).find((b) => b.key === key);
+  const before = await db.get('feedbacks', fromId);
+  if (!block || !before) return;
+  const ids = block.images.map((i) => i.id);
+  const made = feedbackId ? null : await db.createFeedback(nodeId);
+  if (made && nodeId === before.sessionId) {
+    // Dans la même branche, le nouveau retour se place juste après celui d'où vient la carte.
+    const list = tree.nodes.get(nodeId).feedbacks.map((f) => f.id);
+    await db.reorderFeedbacks(list.toSpliced(list.indexOf(fromId) + 1, 0, made.id));
+  }
+  const toId = made ? made.id : feedbackId;
+  await db.moveImages(fromId, toId, ids);
+  if (made && filter === 'done') { setFilter('all'); }
+  await me.layout();
+  await refresh();
+  root?.querySelector(`.fb-card[data-id="${toId}"]`)?.scrollIntoView({ block: 'nearest' });
+  const to = tree?.nodes.get(nodeId);
+  toast(made ? `Nouveau retour créé${to && nodeId !== before.sessionId ? ` dans ${to.label}` : ''}` : 'Carte ajoutée au retour', {
+    label: 'Annuler',
+    run: async () => {
+      if (detail?.id === toId) await detail.flush();
+      if (!await db.get('feedbacks', fromId)) await db.put('feedbacks', { ...before, imageIds: [] });
+      await db.moveImages(toId, fromId, ids, before.imageIds);
+      const left = made && await db.get('feedbacks', toId);
+      if (left && isEmpty(left) && detail?.id !== toId) await db.deleteFeedback(toId);
+      await detail?.layout();
+      await refresh();
+    },
+  });
+}
+
 function makeSortable() {
   enableReorder($('.rows'), {
+    itemSel: '.fb-card',
+    stackSel: '.stack',
     scrollers: () => [$('.tree-pane'), $('.rows')],
     onPlace: placeFeedback,
-    onMove: placeFeedback,
+    onMove: (id, el) => { if (el.dataset.drop !== nodeOf(id)?.id) placeFeedback(id, el.dataset.drop); },
     onDelete: removeFeedback,
     onHold: feedbackMenu,
     // Rester un instant sur une branche repliée l'ouvre, pour viser une de ses sous-branches.
-    onHover: (id) => {
-      const folded = read(FOLD_KEY, []);
-      if (!folded.includes(id) || !$('.tree-pane').offsetParent) return;
-      write(FOLD_KEY, folded.filter((x) => x !== id));
-      renderTree();
-    },
+    onHover: unfold,
     // Sur téléphone, les branches ne sont pas à l'écran : un panneau s'ouvre depuis le bord droit.
     makeDock: (id) => {
       if ($('.tree-pane').offsetParent) return null;
       const from = nodeOf(id);
-      const el = document.createElement('div');
-      el.className = 'dock';
-      el.innerHTML = `<span class="dock-tab">${ICON.branch} Branches</span><div class="dock-list">${[...tree.nodes.values()].map((n) => `<div class="dock-row${n === from ? ' here' : ''}" data-drop="${n.id}" style="--d:${Math.min(n.depth, 8)}">${esc(n.label)}</div>`).join('')}</div>`;
-      return el;
+      return buildDock(`${ICON.branch} Branches`, [...tree.nodes.values()].map((n) => dockRow(n, n === from)).join(''));
     },
   });
 }
@@ -492,7 +605,8 @@ const shotHtml = (img, url) => `<figure class="shot" data-shot="${img.id}">
   <span class="shot-tools"><button class="split" data-act="split" data-id="${img.id}" aria-label="Séparer cette image" title="Lui donner sa propre description">${ICON.split}</button><button data-act="annotate" data-id="${img.id}" aria-label="Annoter" title="Annoter">${ICON.pen}</button><button data-act="del-img" data-id="${img.id}" aria-label="Supprimer la capture" title="Supprimer la capture">${ICON.x}</button></span></figure>`;
 
 // Une description et toutes ses images.
-const blockHtml = (key) => `<section class="shot-block" data-block="${key}">
+const blockHtml = (key) => `<section class="shot-block" data-block="${key}" data-id="${key}">
+  <button class="grip" data-act="card-menu" data-key="${key}" title="Glisse la carte, ou clique pour choisir">${ICON.grip} Déplacer</button>
   <div class="shot-row"><label class="add-shot">${ICON.plus}<span>Image</span><span class="pc-only tip">Ctrl+V colle ici</span><input type="file" data-pick-block="${key}" accept="image/*" multiple hidden></label></div>
   <button class="join" data-act="join" data-key="${key}">Réunir avec les images du dessus</button></section>`;
 const capHtml = '<textarea class="input shot-cap" rows="1" placeholder="Décris ce qu\'on voit" aria-label="Description de ces images"></textarea>';
@@ -554,7 +668,7 @@ async function openDetail(id, isNew) {
     const fields = new Map([...shots.querySelectorAll('.shot-cap')].map((el) => [el.dataset.img, el]));
     shots.replaceChildren(...blocks.map(({ key, images }) => {
       const block = build(blockHtml(key));
-      const row = block.firstElementChild;
+      const row = block.querySelector('.shot-row');
       for (const img of images) row.insertBefore(figures.get(img.id) || build(shotHtml(img, url(img))), row.lastElementChild);
       const first = images[0];
       const field = fields.get(first.id) || build(capHtml);
@@ -578,11 +692,16 @@ async function openDetail(id, isNew) {
     for (const img of list) await db.patch('images', img.id, { groupId: img.groupId || null, caption: img.caption || '' });
     await layout();
   };
-  const saveCap = (ta) => db.patch('images', ta.dataset.img, { caption: ta.value.trim() });
+  const saveCap = async (ta) => {
+    await db.patch('images', ta.dataset.img, { caption: ta.value.trim() });
+    if (detail === me && !title.value.trim() && !note.value.trim()) { await load(); renderRows(); }
+  };
 
   const me = {
     id,
     active: null,
+    layout,
+    blocks: blocksNow,
     activate,
     typed: (ta) => (ta.dataset.img ? later(ta.dataset.img, () => saveCap(ta)) : later('text', saveText)),
     async flush() {
@@ -603,6 +722,13 @@ async function openDetail(id, isNew) {
       last?.querySelector('img').decode().catch(() => {}).then(() => last.scrollIntoView({ block: 'nearest' }));
       await refresh();
       return added;
+    },
+    async orderBlocks(keys) {
+      const blocks = await blocksNow();
+      const order = keys.flatMap((k) => blocks.find((b) => b.key === k)?.images.map((i) => i.id) || []);
+      await db.patch('feedbacks', id, (x) => ({ imageIds: [...order, ...x.imageIds.filter((i) => !order.includes(i))] }));
+      await layout();
+      await refresh();
     },
     async join(key) {
       const blocks = await blocksNow();
@@ -735,6 +861,7 @@ const ACTIONS = {
   'fb-menu': async () => { await flushDetail(); await feedbackMenu(detail.id); },
   'move-one': async () => { await flushDetail(); await moveFeedback(detail.id); },
   annotate: (t) => detail.annotate(t.dataset.id),
+  'card-menu': (t) => cardMenu(t.dataset.key),
   join: (t) => detail.join(t.dataset.key),
   split: (t) => detail.split(t.dataset.id),
   'del-img': (t) => detail.removeImage(t.dataset.id),
