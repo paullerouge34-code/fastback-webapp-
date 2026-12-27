@@ -3,7 +3,7 @@
 import * as db from './db.js';
 import { openAnnotator } from './annotate.js';
 import { sendSheet } from './send.js';
-import { enableReorder } from './reorder.js';
+import { enableReorder, isDragging } from './reorder.js';
 import { ICON, askName, askRename, confirmDelete, esc, firstLine, fmtDate, pick, plural, sheet, toast } from './ui.js';
 
 const OLD_PRIO = { high: 'haute', mid: 'moyenne', low: 'basse' };
@@ -59,6 +59,7 @@ export async function openBox(app, { projectId, nodeId, feedbackId, view, isNew 
     root.addEventListener('click', onClick);
     root.addEventListener('input', onInput);
     root.addEventListener('change', onChange);
+    makeSortable();
   }
   project = next;
   await load();
@@ -115,6 +116,7 @@ async function load() {
 // Relit les données et met à jour les branches et la liste ; le retour ouvert ne bouge pas.
 async function refresh() {
   if (!root?.isConnected) return;
+  if (isDragging()) { setTimeout(refresh, 300); return; }
   await load();
   if (!root?.isConnected) return;
   renderTree(); renderHead(); renderRows();
@@ -128,7 +130,7 @@ function renderTree() {
   const folded = new Set(read(FOLD_KEY, []));
   const rows = (n) => {
     const closed = folded.has(n.id);
-    return `<div class="nd" style="--d:${Math.min(n.depth, 6)};--deep:${Math.max(n.depth - 6, 0)}"${n.id === scope ? ' data-on' : ''}>
+    return `<div class="nd" data-drop="${n.id}" style="--d:${Math.min(n.depth, 6)};--deep:${Math.max(n.depth - 6, 0)}"${n.id === scope ? ' data-on' : ''}>
       ${n.children.length ? `<button class="nd-fold" data-act="fold" data-id="${n.id}" aria-expanded="${!closed}" aria-label="${closed ? 'Déplier' : 'Replier'} ${esc(n.label)}">${ICON.fold}</button>` : '<span class="nd-fold"></span>'}
       <a href="#/b/${n.id}"${n.id === scope ? ' aria-current="page"' : ''} title="${esc(n.label)}"><span>${esc(n.label)}</span><small>${count(n)}</small></a>
       <button class="nd-add" data-act="add-sub" data-id="${n.id}" aria-label="Créer une sous-branche dans ${esc(n.label)}" title="Créer une sous-branche">${ICON.plus}</button>
@@ -253,7 +255,7 @@ function renderHead() {
       </div>
       <button class="icon-btn" data-act="${n ? 'node-menu' : 'project-menu'}" aria-label="${n ? 'Options de la branche' : 'Options du projet'}">${ICON.more}</button>
     </div>
-    ${n ? `<div class="kids">${kids.map((k) => `<a class="kid only-phone" href="#/b/${k.id}">${ICON.branch}<span>${esc(k.label)}</span> <small>${count(k)}</small></a>`).join('')}
+    ${n ? `<div class="kids">${kids.map((k) => `<a class="kid only-phone" data-drop="${k.id}" href="#/b/${k.id}">${ICON.branch}<span>${esc(k.label)}</span> <small>${count(k)}</small></a>`).join('')}
       <button class="kid add" data-act="add-sub" data-id="${n.id}">${ICON.plus} Sous-branche</button></div>` : ''}
     <div class="list-acts">
       <button class="btn primary" data-act="new">${ICON.plus} Nouveau retour</button>
@@ -283,7 +285,6 @@ function renderRows(animate = false) {
   if (html !== listHtml || animate) {
     listHtml = html;
     rows.innerHTML = html;
-    rows.querySelectorAll('.stack').forEach(arrange);
     showThumbs(rows);
     if (animate) rows.querySelectorAll('.fb-card').forEach((el, i) => { if (i < 12) { el.style.setProperty('--i', i); el.classList.add('enter'); el.addEventListener('animationend', () => el.classList.remove('enter'), { once: true }); } });
   }
@@ -320,18 +321,58 @@ function dropThumb(id) {
   root?.querySelectorAll(`.rows img[data-img="${id}"]`).forEach(loadThumb);
 }
 
-function arrange(stack) {
-  enableReorder(stack, {
-    scroller: $('.rows'),
-    onReorder: async (ids) => {
-      // Les retours cachés par le filtre ou la recherche gardent leur place.
-      const queue = [...ids];
-      const moved = new Set(ids);
-      await db.reorderFeedbacks(tree.nodes.get(stack.dataset.node).feedbacks.map((f) => (moved.has(f.id) ? queue.shift() : f.id)));
-      await refresh();
-    },
+function makeSortable() {
+  enableReorder($('.rows'), {
+    scrollers: () => [$('.tree-pane'), $('.rows')],
+    onPlace: placeFeedback,
+    onMove: placeFeedback,
     onDelete: removeFeedback,
     onHold: feedbackMenu,
+    // Rester un instant sur une branche repliée l'ouvre, pour viser une de ses sous-branches.
+    onHover: (id) => {
+      const folded = read(FOLD_KEY, []);
+      if (!folded.includes(id) || !$('.tree-pane').offsetParent) return;
+      write(FOLD_KEY, folded.filter((x) => x !== id));
+      renderTree();
+    },
+    // Sur téléphone, les branches ne sont pas à l'écran : un panneau s'ouvre depuis le bord droit.
+    makeDock: (id) => {
+      if ($('.tree-pane').offsetParent) return null;
+      const from = nodeOf(id);
+      const el = document.createElement('div');
+      el.className = 'dock';
+      el.innerHTML = `<span class="dock-tab">${ICON.branch} Branches</span><div class="dock-list">${[...tree.nodes.values()].map((n) => `<div class="dock-row${n === from ? ' here' : ''}" data-drop="${n.id}" style="--d:${Math.min(n.depth, 8)}">${esc(n.label)}</div>`).join('')}</div>`;
+      return el;
+    },
+  });
+}
+
+// Range un retour dans une branche. ids : l'ordre voulu des retours visibles de cette branche ;
+// sans ids, il va à la fin.
+async function placeFeedback(id, nodeId, ids = null) {
+  const before = await db.get('feedbacks', id);
+  const to = tree.nodes.get(nodeId);
+  if (!before || !to) return refresh();
+  const moved = before.sessionId !== nodeId;
+  if (moved) await db.patch('feedbacks', id, { sessionId: nodeId, order: Date.now() });
+  if (ids) {
+    // Les retours cachés par le filtre ou la recherche gardent leur place.
+    const full = to.feedbacks.map((f) => f.id).filter((x) => x !== id);
+    const at = ids.indexOf(id);
+    const spot = at > 0 ? full.indexOf(ids[at - 1]) + 1 : ids[at + 1] ? full.indexOf(ids[at + 1]) : full.length;
+    full.splice(spot, 0, id);
+    await db.reorderFeedbacks(full);
+  }
+  await refresh();
+  if (detail?.id === id) detail.refreshPlace();
+  if (!moved) return;
+  toast(`Rangé dans ${to.label}`, {
+    label: 'Annuler',
+    run: async () => {
+      await db.patch('feedbacks', id, { sessionId: before.sessionId, order: before.order });
+      await refresh();
+      if (detail?.id === id) detail.refreshPlace();
+    },
   });
 }
 
@@ -369,12 +410,9 @@ async function moveFeedback(id) {
   const from = nodeOf(id);
   const to = await pick('Ranger ce retour dans…', [...tree.nodes.values()].map((n) => ({ label: n.label, value: n, depth: n.depth, off: n === from ? 'déjà ici' : '' })));
   if (!to) return;
-  await db.patch('feedbacks', id, { sessionId: to.id, order: Date.now() });
-  toast(`Rangé dans ${to.label}`);
-  // La branche affichée suit le retour s'il en est sorti.
+  // La branche affichée suit le retour ouvert s'il en est sorti.
   if (detail?.id === id && node() && !db.subtree(node()).includes(to)) scope = to.id;
-  await refresh();
-  detail?.refreshPlace();
+  await placeFeedback(id, to.id);
 }
 
 async function feedbackMenu(id) {
@@ -398,21 +436,29 @@ async function newFeedback(files = []) {
   location.hash = `#/f/${f.id}?new`;
 }
 
-async function attach(feedbackId, files) {
+// block : la description à laquelle ces images s'ajoutent ; sans elle, chaque image a la sienne.
+async function attach(feedbackId, files, block = null) {
   const images = [];
-  for (const file of files) images.push(await db.put('images', { id: db.uid(), feedbackId, original: file, shapes: [], rendered: null }));
-  await db.patch('feedbacks', feedbackId, (f) => ({ imageIds: [...f.imageIds, ...images.map((i) => i.id)] }));
+  for (const file of files) images.push(await db.put('images', { id: db.uid(), feedbackId, original: file, shapes: [], rendered: null, ...(block ? { groupId: block.key } : {}) }));
+  await db.patch('feedbacks', feedbackId, (f) => {
+    const at = block ? f.imageIds.indexOf(block.images.at(-1).id) + 1 : 0;
+    return { imageIds: f.imageIds.toSpliced(at || f.imageIds.length, 0, ...images.map((i) => i.id)) };
+  });
   return images;
 }
 
-// Coller : dans le retour ouvert, sinon un nouveau retour dans la branche affichée.
+// Coller : dans la description où l'on vient de cliquer, sinon à la suite du retour ouvert, sinon un nouveau retour dans la branche affichée.
 let pasting = false;
 export async function pasteImages(files) {
   if (!root?.isConnected) return false;
   if (pasting) return true;
   pasting = true;
   try {
-    if (detail) { await detail.addImages(files); toast(files.length > 1 ? `${files.length} captures collées` : 'Capture collée'); }
+    if (detail) {
+      const block = detail.active;
+      await detail.addImages(files, block);
+      toast(`${files.length > 1 ? `${files.length} captures collées` : 'Capture collée'}${block ? ' dans cette description' : ''}`);
+    }
     else await newFeedback(files);
   } finally { pasting = false; }
   return true;
@@ -443,12 +489,22 @@ function showDrop() {
 
 const shotHtml = (img, url) => `<figure class="shot" data-shot="${img.id}">
   <button class="shot-img" data-act="annotate" data-id="${img.id}" aria-label="Ouvrir et annoter la capture"><img src="${url}" alt=""></button>
-  <span class="shot-tools"><button data-act="annotate" data-id="${img.id}" aria-label="Annoter" title="Annoter">${ICON.pen}</button><button data-act="del-img" data-id="${img.id}" aria-label="Supprimer la capture" title="Supprimer la capture">${ICON.x}</button></span>
-  <textarea class="shot-cap" data-img="${img.id}" rows="1" placeholder="Note sur la capture" aria-label="Note sur la capture">${esc(img.caption || '')}</textarea></figure>`;
+  <span class="shot-tools"><button class="split" data-act="split" data-id="${img.id}" aria-label="Séparer cette image" title="Lui donner sa propre description">${ICON.split}</button><button data-act="annotate" data-id="${img.id}" aria-label="Annoter" title="Annoter">${ICON.pen}</button><button data-act="del-img" data-id="${img.id}" aria-label="Supprimer la capture" title="Supprimer la capture">${ICON.x}</button></span></figure>`;
+
+// Une description et toutes ses images.
+const blockHtml = (key) => `<section class="shot-block" data-block="${key}">
+  <div class="shot-row"><label class="add-shot">${ICON.plus}<span>Image</span><span class="pc-only tip">Ctrl+V colle ici</span><input type="file" data-pick-block="${key}" accept="image/*" multiple hidden></label></div>
+  <button class="join" data-act="join" data-key="${key}">Réunir avec les images du dessus</button></section>`;
+const capHtml = '<textarea class="input shot-cap" rows="1" placeholder="Décris ce qu\'on voit" aria-label="Description de ces images"></textarea>';
+const build = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 
 async function openDetail(id, isNew) {
   const f = await db.get('feedbacks', id);
-  const images = (await Promise.all(f.imageIds.map((i) => db.get('images', i)))).filter(Boolean);
+  const readImages = async () => {
+    const cur = await db.get('feedbacks', id);
+    return (await Promise.all((cur?.imageIds || []).map((i) => db.get('images', i)))).filter(Boolean);
+  };
+  const firstImages = await readImages(); // lues avant d'afficher : le retour arrive complet, sans clignoter
   const pane = $('.detail-pane');
   const urls = new Map();
   const url = (img) => { if (urls.has(img.id)) URL.revokeObjectURL(urls.get(img.id)); urls.set(img.id, URL.createObjectURL(img.rendered || img.original)); return urls.get(img.id); };
@@ -462,8 +518,8 @@ async function openDetail(id, isNew) {
     </div>
     <textarea class="fb-title" id="fb-title" rows="1" aria-label="Titre du retour">${esc(f.title || '')}</textarea>
     <textarea class="input fb-note" id="fb-note" rows="3" placeholder="Explique le problème ou l'idée. Une ligne par point." aria-label="Notes">${esc(f.note || '')}</textarea>
-    <div class="shots">${images.map((img) => shotHtml(img, url(img))).join('')}</div>
-    <div class="drop"><span class="pc-only"><kbd>Ctrl</kbd> + <kbd>V</kbd> <b>Colle une capture</b> dans ce retour</span>
+    <div class="shots"></div>
+    <div class="drop"><span class="pc-only"><kbd>Ctrl</kbd> + <kbd>V</kbd> <b>Colle une capture</b> avec sa propre description</span>
       <label class="btn">${ICON.plus} Ajouter des photos<input type="file" id="pick" accept="image/*" multiple hidden></label></div>
     <section class="field"><span class="label">Branche</span><button class="place" data-act="move-one"></button></section>
     <section class="field"><span class="label">Écran concerné</span><div class="screens" role="group" aria-label="Écran concerné"></div></section>
@@ -484,10 +540,50 @@ async function openDetail(id, isNew) {
     if (detail === me) { hint(); await load(); renderRows(); }
   };
   const hint = () => { title.placeholder = firstLine(note.value) || 'Titre du retour'; };
+  const blocksNow = async () => { await me.flush(); return db.imageBlocks(await readImages()); };
+
+  // Redessine les descriptions en réutilisant les images et les champs déjà affichés :
+  // rien ne clignote, la page et le curseur restent à leur place.
+  const layout = async (known = null) => {
+    const blocks = db.imageBlocks(known || await readImages());
+    if (!shots.isConnected) return;
+    const focus = document.activeElement;
+    const caret = focus?.matches?.('.shot-cap') ? [focus.selectionStart, focus.selectionEnd] : null;
+    const y = pane.scrollTop;
+    const figures = new Map([...shots.querySelectorAll('.shot')].map((el) => [el.dataset.shot, el]));
+    const fields = new Map([...shots.querySelectorAll('.shot-cap')].map((el) => [el.dataset.img, el]));
+    shots.replaceChildren(...blocks.map(({ key, images }) => {
+      const block = build(blockHtml(key));
+      const row = block.firstElementChild;
+      for (const img of images) row.insertBefore(figures.get(img.id) || build(shotHtml(img, url(img))), row.lastElementChild);
+      const first = images[0];
+      const field = fields.get(first.id) || build(capHtml);
+      field.dataset.img = first.id;
+      if (!waiting.has(first.id) && field.value.trim() !== (first.caption || '')) field.value = first.caption || '';
+      row.after(field);
+      return block;
+    }));
+    shots.querySelectorAll('.shot-cap').forEach(grow);
+    if (caret && focus.isConnected) { focus.focus({ preventScroll: true }); focus.setSelectionRange(...caret); }
+    pane.scrollTop = y;
+    activate(me.active);
+  };
+  // La description où l'on vient de cliquer reçoit les captures collées.
+  const activate = (key) => {
+    me.active = shots.querySelector(`[data-block="${key}"]`) ? key : null;
+    shots.querySelectorAll('.shot-block').forEach((el) => el.classList.toggle('on', el.dataset.block === key));
+  };
+  // Remet des images comme elles étaient (Annuler).
+  const putBack = async (list) => {
+    for (const img of list) await db.patch('images', img.id, { groupId: img.groupId || null, caption: img.caption || '' });
+    await layout();
+  };
   const saveCap = (ta) => db.patch('images', ta.dataset.img, { caption: ta.value.trim() });
 
   const me = {
     id,
+    active: null,
+    activate,
     typed: (ta) => (ta.dataset.img ? later(ta.dataset.img, () => saveCap(ta)) : later('text', saveText)),
     async flush() {
       const runs = [...waiting.values()];
@@ -499,14 +595,38 @@ async function openDetail(id, isNew) {
       b.setAttribute('aria-pressed', status === 'done');
       b.innerHTML = `${ICON.check} ${status === 'done' ? 'Corrigé' : 'Marquer corrigé'}`;
     },
-    async addImages(files) {
-      const added = await attach(id, files);
-      if (!shots.isConnected) return added;
-      shots.insertAdjacentHTML('beforeend', added.map((img) => shotHtml(img, url(img))).join(''));
-      const last = shots.lastElementChild;
-      last.querySelector('img').decode().catch(() => {}).then(() => last.scrollIntoView({ block: 'nearest' }));
+    async addImages(files, key = null) {
+      const block = key ? (await blocksNow()).find((x) => x.key === key) : null;
+      const added = await attach(id, files, block);
+      await layout();
+      const last = shots.querySelector(`[data-shot="${added.at(-1).id}"]`);
+      last?.querySelector('img').decode().catch(() => {}).then(() => last.scrollIntoView({ block: 'nearest' }));
       await refresh();
       return added;
+    },
+    async join(key) {
+      const blocks = await blocksNow();
+      const at = blocks.findIndex((x) => x.key === key);
+      if (at < 1) return;
+      const [up, down] = [blocks[at - 1], blocks[at]];
+      const caption = [up, down].map((x) => (x.images[0].caption || '').trim()).filter(Boolean).join('\n');
+      for (const img of down.images) await db.patch('images', img.id, { groupId: up.key, caption: '' });
+      await db.patch('images', up.images[0].id, { caption });
+      await layout();
+      toast('Images réunies', { label: 'Annuler', run: () => putBack([...up.images, ...down.images]) });
+    },
+    async split(imgId) {
+      const block = (await blocksNow()).find((x) => x.images.some((i) => i.id === imgId));
+      if (!block || block.images.length < 2) return;
+      // La description reste avec le groupe ; l'image séparée passe juste en dessous.
+      const [first, second] = block.images;
+      if (first.id === imgId) await db.patch('images', second.id, { caption: first.caption || '' });
+      await db.patch('images', imgId, { groupId: db.uid(), caption: '' });
+      const last = block.images.at(-1).id;
+      if (last !== imgId) await db.patch('feedbacks', id, (x) => { const ids = x.imageIds.filter((i) => i !== imgId); return { imageIds: ids.toSpliced(ids.indexOf(last) + 1, 0, imgId) }; });
+      await layout();
+      await refresh();
+      toast('Image séparée');
     },
     async annotate(imgId) {
       const img = await db.get('images', imgId);
@@ -519,26 +639,28 @@ async function openDetail(id, isNew) {
       dropThumb(imgId);
     },
     async removeImage(imgId) {
-      await me.flush();
-      const [img, before] = await Promise.all([db.get('images', imgId), db.get('feedbacks', id)]);
-      const el = shots.querySelector(`[data-shot="${imgId}"]`);
-      const at = [...shots.children].indexOf(el);
-      if (!img || at < 0) return;
+      const block = (await blocksNow()).find((x) => x.images.some((i) => i.id === imgId));
+      const before = await db.get('feedbacks', id);
+      if (!block || !before) return;
+      const img = block.images.find((i) => i.id === imgId);
+      const at = before.imageIds.indexOf(imgId);
+      // La description passe à l'image suivante du groupe.
+      const heir = block.images[0].id === imgId && block.images[1] ? block.images[1].id : null;
+      if (heir) await db.patch('images', heir, { caption: img.caption || '', groupId: block.key });
       await db.patch('feedbacks', id, (x) => ({ imageIds: x.imageIds.filter((i) => i !== imgId) }));
       await db.del('images', imgId);
-      el.remove();
+      await layout();
       await refresh();
       toast('Photo supprimée', {
         label: 'Annuler',
         run: async () => {
-          await db.put('images', img);
+          if (detail === me) await me.flush();
+          const now = heir ? await db.get('images', heir) : null;
+          await db.put('images', now ? { ...img, caption: now.caption } : img);
+          if (now) await db.patch('images', heir, { caption: '' });
           const back = await db.patch('feedbacks', id, (x) => ({ imageIds: x.imageIds.toSpliced(at, 0, imgId) }));
           if (!back) await db.put('feedbacks', before); // le retour, devenu vide, avait été supprimé en sortant
-          if (shots.isConnected) {
-            const tmp = document.createElement('div');
-            tmp.innerHTML = shotHtml(img, url(img));
-            shots.insertBefore(tmp.firstElementChild, shots.children[at] || null);
-          }
+          await layout();
           await refresh();
         },
       });
@@ -581,6 +703,9 @@ async function openDetail(id, isNew) {
     },
   };
   detail = me;
+  await layout(firstImages);
+  pane.querySelector('.detail').addEventListener('pointerdown', (e) => activate(e.target.closest('.shot-block')?.dataset.block || null));
+  pane.querySelector('.detail').addEventListener('focusin', (e) => { const b = e.target.closest('.shot-block'); if (b) activate(b.dataset.block); });
   title.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); note.focus(); } });
   hint();
   me.setStatus(f.status);
@@ -610,6 +735,8 @@ const ACTIONS = {
   'fb-menu': async () => { await flushDetail(); await feedbackMenu(detail.id); },
   'move-one': async () => { await flushDetail(); await moveFeedback(detail.id); },
   annotate: (t) => detail.annotate(t.dataset.id),
+  join: (t) => detail.join(t.dataset.key),
+  split: (t) => detail.split(t.dataset.id),
   'del-img': (t) => detail.removeImage(t.dataset.id),
   screen: (t) => detail.setScreen(t.dataset.s),
   'add-screen': () => detail.addScreen(),
@@ -625,8 +752,9 @@ async function onChange(e) {
   if (e.target.type !== 'file' || !e.target.files.length) return;
   const files = [...e.target.files];
   e.target.value = '';
-  if (e.target.id !== 'pick') { await newFeedback(files); return; }
-  const added = await detail.addImages(files);
+  const block = e.target.dataset.pickBlock;
+  if (e.target.id !== 'pick' && !block) { await newFeedback(files); return; }
+  const added = await detail.addImages(files, block);
   if (added.length === 1) detail.annotate(added[0].id);
 }
 

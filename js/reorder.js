@@ -1,138 +1,191 @@
-// Appui long sur une carte : on la soulève, on la glisse pour changer l'ordre,
-// ou on la lâche sur la corbeille pour la supprimer.
-// scroller : la zone qui défile quand on approche du bord.
+// Déplacer un retour : on le soulève, on le glisse, on le lâche.
+// - Dans la liste : il change d'ordre, ou de branche s'il passe sous un autre titre.
+// - Sur un élément [data-drop] (une branche) : il se range dedans.
+// - Sur la corbeille : il est supprimé.
+// Au doigt, il faut maintenir un instant. À la souris, il suffit de tirer.
 // Un appui long sans bouger appelle onHold (menu rapide).
 const LONG_PRESS = 420;
 const MOVE_CANCEL = 10;
+const MOUSE_START = 6;
 
-export function enableReorder(list, { onReorder, onDelete, onHold, scroller }) {
-  let press = null; // { x, y, card, timer }
-  let drag = null;  // { card, ph, offsetY, lastY, moved, trash, raf, startIds }
+let active = false;
+export const isDragging = () => active;
+
+// list : la zone qui contient les .stack[data-node] et leurs .fb-card[data-id]
+// scrollers() : les zones qui défilent quand on approche de leur bord
+// makeDock(id) : panneau des branches, pour les écrans où elles ne sont pas visibles (ou null)
+export function enableReorder(list, { onPlace, onMove, onDelete, onHold, onHover, scrollers, makeDock }) {
+  let press = null; // { x, y, card, mouse, timer }
+  let drag = null;
   let suppressClick = false;
 
-  const items = () => [...list.querySelectorAll(':scope > [data-id]')];
+  const cardsOf = (stack) => [...stack.querySelectorAll(':scope > [data-id]')];
+  const idsOf = (stack) => cardsOf(stack).map((c) => c.dataset.id);
 
   list.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-id]')) e.preventDefault(); });
   list.addEventListener('click', (e) => {
     if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; }
   }, true);
-
-  // Sur ordinateur, le navigateur ferait glisser le lien ou l'image à la place de la carte.
+  // Sur ordinateur, le navigateur ferait glisser le lien ou l'image à la place du retour.
   list.addEventListener('dragstart', (e) => e.preventDefault());
 
   const onTouchMove = (e) => { if (drag) e.preventDefault(); };
 
   list.addEventListener('pointerdown', (e) => {
-    const card = e.target.closest('[data-id]');
+    const card = e.target.closest('.fb-card[data-id]');
     if (!card || e.button > 0 || drag) return;
-    press = { x: e.clientX, y: e.clientY, card, timer: setTimeout(() => begin(), LONG_PRESS) };
-    document.addEventListener('pointermove', onMove);
+    press = { x: e.clientX, y: e.clientY, card, mouse: e.pointerType === 'mouse', timer: setTimeout(begin, LONG_PRESS) };
+    document.addEventListener('pointermove', onPointerMove);
     document.addEventListener('pointerup', onUp);
     document.addEventListener('pointercancel', onCancel);
+    document.addEventListener('keydown', onKey);
     document.addEventListener('touchmove', onTouchMove, { passive: false });
   });
 
   function begin() {
     const { card, x, y } = press;
+    clearTimeout(press.timer);
     press.timer = null;
-    navigator.vibrate?.(12);
+    if (!card.isConnected) return cleanup();
+    if (!press.mouse) navigator.vibrate?.(12);
+    active = true;
     suppressClick = true;
     const r = card.getBoundingClientRect();
+    const stack = card.parentElement;
+    const startIds = idsOf(stack).join();
     const ph = document.createElement('div');
     ph.className = 'drag-placeholder';
     ph.style.height = `${r.height}px`;
     card.before(ph);
     card.classList.add('lifted');
-    Object.assign(card.style, { position: 'fixed', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px` });
+    Object.assign(card.style, { position: 'fixed', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, transformOrigin: `${x - r.left}px ${y - r.top}px` });
     const trash = document.createElement('div');
     trash.className = 'drag-trash';
     trash.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg><span>Lâche ici pour supprimer</span>';
     document.body.appendChild(trash);
-    drag = { card, ph, offsetX: x - r.left, offsetY: y - r.top, lastX: x, lastY: y, grid: getComputedStyle(list).gridTemplateColumns.split(' ').length > 1, moved: false, trash, startIds: items().map((c) => c.dataset.id) };
+    const dock = makeDock?.(card.dataset.id) || null;
+    if (dock) { dock.style.bottom = `${trash.offsetHeight}px`; document.body.appendChild(dock); }
+    drag = { card, ph, stack, startIds, trash, dock, target: null, hover: null, offsetX: x - r.left, offsetY: y - r.top, startX: x, startY: y, x, y, moved: false };
     drag.raf = requestAnimationFrame(autoScroll);
   }
 
-  function overTrash(y) {
-    return y > drag.trash.getBoundingClientRect().top;
+  const overTrash = (y) => y > drag.trash.getBoundingClientRect().top;
+
+  function setTarget(el) {
+    if (el === drag.target) return;
+    drag.target?.classList.remove('drop-on');
+    drag.target = el;
+    el?.classList.add('drop-on');
+    drag.card.classList.toggle('over-branch', !!el);
+    clearTimeout(drag.hover);
+    if (el) drag.hover = setTimeout(() => onHover?.(el.dataset.drop), 700);
   }
 
-  function place(x, y) {
-    if (drag.grid) drag.card.style.left = `${x - drag.offsetX}px`;
-    drag.card.style.top = `${y - drag.offsetY}px`;
-    const isOver = overTrash(y);
-    drag.trash.classList.toggle('over', isOver);
-    drag.card.classList.toggle('to-delete', isOver);
-    if (isOver) return;
-    const others = items().filter((c) => c !== drag.card);
-    if (drag.grid) {
-      // Plusieurs colonnes : la carte prend la place de celle qui est sous le doigt ou la souris.
-      const target = others.find((c) => { const b = c.getBoundingClientRect(); return x > b.left && x < b.right && y > b.top && y < b.bottom; });
-      if (!target) return;
-      const after = drag.ph.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING;
-      if (after) target.after(drag.ph); else target.before(drag.ph);
-      return;
+  function place() {
+    const { card, dock, ph, x, y } = drag;
+    card.style.left = `${x - drag.offsetX}px`;
+    card.style.top = `${y - drag.offsetY}px`;
+    const trashing = overTrash(y);
+    drag.trash.classList.toggle('over', trashing);
+    card.classList.toggle('to-delete', trashing);
+    // Panneau des branches : il s'ouvre quand on touche le bord droit, et se replie quand on revient.
+    if (dock) {
+      const open = dock.classList.contains('open');
+      const left = dock.getBoundingClientRect().left;
+      const armed = Math.hypot(x - drag.startX, y - drag.startY) > 24;
+      if (!open && armed && x > left - 4 && !trashing) dock.classList.add('open');
+      else if (open && x < innerWidth - dock.offsetWidth - 14) dock.classList.remove('open');
     }
-    const next = others.find((c) => { const b = c.getBoundingClientRect(); return y < b.top + b.height / 2; });
-    if (next) { if (drag.ph.nextElementSibling !== next) next.before(drag.ph); }
-    else if (others.length) others[others.length - 1].after(drag.ph);
+    const under = trashing ? null : document.elementFromPoint(x, y);
+    setTarget(under?.closest('[data-drop]') || null);
+    if (trashing || drag.target || !under || !list.contains(under)) return;
+    // Le titre d'une sous-branche compte avec les retours qui le suivent.
+    const stacks = [...list.querySelectorAll('.stack')];
+    const topOf = (s) => (s.previousElementSibling?.matches('.group-h') ? s.previousElementSibling : s).getBoundingClientRect().top;
+    const stack = stacks.filter((s) => topOf(s) <= y).at(-1) || stacks[0];
+    const next = cardsOf(stack).find((c) => { if (c === card) return false; const b = c.getBoundingClientRect(); return y < b.top + b.height / 2; });
+    if (next) { if (ph.nextElementSibling !== next) next.before(ph); } else if (stack.lastElementChild !== ph) stack.append(ph);
   }
 
   function autoScroll() {
     if (!drag) return;
-    const y = drag.lastY;
-    const bottomLimit = drag.trash.getBoundingClientRect().top - 40;
-    if (y < scroller.getBoundingClientRect().top + 40) scroller.scrollBy(0, -8);
-    else if (y > bottomLimit && y < bottomLimit + 40) scroller.scrollBy(0, 8);
-    place(drag.lastX, y);
+    const { x, y } = drag;
+    const zone = [drag.dock?.classList.contains('open') ? drag.dock : null, ...scrollers()].find((s) => {
+      const b = s?.getBoundingClientRect();
+      return b && b.width && x >= b.left && x <= b.right;
+    });
+    if (zone && drag.moved) {
+      const b = zone.getBoundingClientRect();
+      const bottom = Math.min(b.bottom, drag.trash.getBoundingClientRect().top);
+      if (y < b.top + 40) zone.scrollBy(0, -8);
+      else if (y > bottom - 50 && y < bottom) zone.scrollBy(0, 8);
+      place();
+    }
     drag.raf = requestAnimationFrame(autoScroll);
   }
 
-  function onMove(e) {
+  function onPointerMove(e) {
+    const far = press ? Math.hypot(e.clientX - press.x, e.clientY - press.y) : 0;
+    if (!drag && press?.timer && press.mouse && far > MOUSE_START) begin();
     if (drag) {
       e.preventDefault();
-      if (Math.abs(e.clientY - drag.lastY) > 2 || (drag.grid && Math.abs(e.clientX - drag.lastX) > 2)) drag.moved = true;
-      drag.lastX = e.clientX;
-      drag.lastY = e.clientY;
-      place(e.clientX, e.clientY);
-      return;
-    }
-    if (press?.timer && Math.hypot(e.clientX - press.x, e.clientY - press.y) > MOVE_CANCEL) cleanup();
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      if (far > 3) drag.moved = true;
+      if (drag.moved) place();
+    } else if (press?.timer && !press.mouse && far > MOVE_CANCEL) cleanup();
   }
 
   function onUp(e) {
     if (!drag) return cleanup();
-    const { card, moved, startIds } = drag;
+    if (drag.moved) { drag.x = e.clientX; drag.y = e.clientY; place(); }
+    const { card, moved, stack, startIds, target } = drag;
     const id = card.dataset.id;
-    const deleting = overTrash(e.clientY);
-    restore();
+    const deleting = moved && overTrash(e.clientY);
+    const from = stack.dataset.node;
+    if (deleting || target) drag.ph.remove();
+    restore(stack, startIds, deleting || !!target);
     cleanup();
     if (deleting) { card.remove(); onDelete(id); return; }
-    const ids = items().map((c) => c.dataset.id);
-    if (ids.join() !== startIds.join()) onReorder(ids);
+    if (target) { if (target.dataset.drop !== from) onMove(id, target.dataset.drop); return; }
+    const now = card.parentElement;
+    if (now !== stack || idsOf(now).join() !== startIds) onPlace(id, now.dataset.node, idsOf(now));
     else if (!moved) onHold?.(id);
   }
 
   function onCancel() {
-    if (drag) restore();
+    if (drag) { drag.ph.remove(); restore(drag.stack, drag.startIds, true); }
     cleanup();
   }
+  function onKey(e) { if (e.key === 'Escape' && drag) { e.preventDefault(); onCancel(); } }
 
-  function restore() {
-    const { card, ph, trash } = drag;
+  // back : remet le retour à sa place de départ ; sinon il prend celle de l'espace vide.
+  function restore(stack, startIds, back) {
+    const { card, ph, trash, dock } = drag;
     cancelAnimationFrame(drag.raf);
-    ph.replaceWith(card);
-    card.classList.remove('lifted', 'to-delete');
-    card.style.position = card.style.left = card.style.top = card.style.width = '';
+    clearTimeout(drag.hover);
+    setTarget(null);
+    clearTimeout(drag.hover);
+    if (back) {
+      const order = startIds.split(',');
+      const after = order.slice(order.indexOf(card.dataset.id) + 1);
+      stack.insertBefore(card, cardsOf(stack).find((c) => after.includes(c.dataset.id)) || null);
+    } else ph.replaceWith(card);
+    card.classList.remove('lifted', 'to-delete', 'over-branch');
+    card.style.position = card.style.left = card.style.top = card.style.width = card.style.transformOrigin = '';
     trash.remove();
+    dock?.remove();
   }
 
   function cleanup() {
     if (press?.timer) clearTimeout(press.timer);
     press = null;
     drag = null;
-    document.removeEventListener('pointermove', onMove);
+    active = false;
+    document.removeEventListener('pointermove', onPointerMove);
     document.removeEventListener('pointerup', onUp);
     document.removeEventListener('pointercancel', onCancel);
+    document.removeEventListener('keydown', onKey);
     document.removeEventListener('touchmove', onTouchMove);
     // Laisse passer le clic « fantôme » éventuel après un glisser, puis réactive les clics.
     setTimeout(() => { suppressClick = false; }, 350);

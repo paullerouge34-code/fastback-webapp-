@@ -43,23 +43,26 @@ export async function buildMessage({ project, scope, items, target = 'chat', kno
     lines.push('');
     lines.push(`${num}. ${tags.length ? `[${tags.join(' · ')}] ` : ''}${head || '(pas de note, voir les captures)'}`);
     for (const r of rest) lines.push(`   - ${r.trim()}`);
-    const names = [];
-    const caps = [];
-    for (const [k, imgId] of f.imageIds.entries()) {
-      const img = await db.get('images', imgId);
-      if (!img) continue;
-      if ((img.shapes || []).some((s) => COLOR_PRIO[s.color])) colorCode = true;
-      const blob = img.rendered || img.original;
-      const type = EXT[blob.type] ? blob.type : 'image/jpeg';
-      const name = `fb${num}-img${k + 1}${stamp ? `-${stamp}` : ''}.${EXT[type]}`;
-      names.push(name);
-      caps.push((img.caption || '').trim());
-      files.push(new File([blob], name, { type }));
+    // Une ligne par description, avec toutes ses images.
+    const images = (await Promise.all(f.imageIds.map((x) => db.get('images', x)))).filter(Boolean);
+    const shots = [];
+    let k = 0;
+    for (const block of db.imageBlocks(images)) {
+      const names = block.images.map((img) => {
+        if ((img.shapes || []).some((x) => COLOR_PRIO[x.color])) colorCode = true;
+        const blob = img.rendered || img.original;
+        const type = EXT[blob.type] ? blob.type : 'image/jpeg';
+        k += 1;
+        const name = `fb${num}-img${k}${stamp ? `-${stamp}` : ''}.${EXT[type]}`;
+        files.push(new File([blob], name, { type }));
+        return name;
+      });
+      shots.push({ names: names.join(', '), caption: (block.images[0].caption || '').trim().replace(/\s*\n\s*/g, '\n     ') });
     }
-    if (names.length && caps.some(Boolean)) {
+    if (shots.some((x) => x.caption)) {
       lines.push('   Captures :');
-      names.forEach((nm, k) => lines.push(`   - ${nm}${caps[k] ? ` : ${caps[k]}` : ''}`));
-    } else if (names.length) lines.push(`   Captures : ${names.join(', ')}`);
+      for (const x of shots) lines.push(`   - ${x.names}${x.caption ? ` : ${x.caption}` : ''}`);
+    } else if (shots.length) lines.push(`   Captures : ${shots.map((x) => x.names).join(', ')}`);
   }
   const extra = [];
   if (files.length && !known) extra.push('Les captures sont jointes, nommées dans l\'ordre des numéros (fb1-img1…).');

@@ -228,3 +228,16 @@ export async function deleteFeedback(id) {
 export function feedbackTitle(f) {
   return (f.title || '').trim() || (f.note || '').trim().split('\n')[0];
 }
+
+// Les images d'un feedback, réunies par description. Des images qui partagent la même description ont
+// le même `groupId` (l'identifiant de la première) ; sans `groupId`, une image est seule avec la sienne.
+// La description est dans `caption` de la première image du groupe.
+export function imageBlocks(images) {
+  const blocks = new Map();
+  for (const img of images) {
+    const key = img.groupId || img.id;
+    if (!blocks.has(key)) blocks.set(key, { key, images: [] });
+    blocks.get(key).images.push(img);
+  }
+  return [...blocks.values()];
+}

@@ -33,3 +33,12 @@ Paul a beaucoup de retours. Il veut plusieurs photos par retour sans créer une 
 ## Hors périmètre
 
 - Synchroniser les retours entre appareils ou avec GitHub : ils restent sur l'appareil, l'export sert de sauvegarde.
+
+## Version 3.1 (2026-12-27)
+
+- **Glisser un retour dans une autre branche** : maintenir puis glisser (à la souris, tirer suffit). On le lâche sous le titre d'une autre sous-branche dans la liste, à la place voulue, ou sur n'importe quelle branche à gauche. Une branche repliée s'ouvre quand on reste dessus. Sur téléphone, un panneau « Branches » s'ouvre depuis le bord droit pendant le geste. « Annuler » remet le retour à sa place, Échap arrête le geste.
+- **Plusieurs images pour une description** : les images d'un groupe ont le même `groupId` (l'identifiant de la première), et la description est dans le `caption` de la première (`db.imageBlocks`). Sans `groupId`, une image est seule avec sa description : c'est le cas de toutes les images d'avant la 3.1, rien n'est converti. Quand la première image est supprimée ou séparée, la description passe à la suivante.
+  - Ajouter : bouton « Image » du groupe, ou cliquer dans le groupe puis Ctrl+V. Ailleurs dans le retour, une capture collée a sa propre description.
+  - « Réunir avec les images du dessus » et « Séparer » pour changer après coup.
+  - Dans le message pour Claude : une ligne par description, avec toutes ses images.
+- **Description sur toute la largeur**, quelle que soit la taille des images.
